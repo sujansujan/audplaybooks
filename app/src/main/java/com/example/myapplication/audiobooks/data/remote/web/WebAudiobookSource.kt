@@ -79,7 +79,7 @@ abstract class WebAudiobookSource(
             var start = 0L
             list.tracks.mapIndexed { i, t ->
                 val ms = durationsSec[i]!! * 1000
-                Chapter(index = i, title = SiteText.chapterTitle(t.title) ?: "Глава ${i + 1}", startMs = start, durationMs = ms)
+                Chapter(index = i, title = SiteText.chapterTitle(t.title) ?: "Chapter ${i + 1}", startMs = start, durationMs = ms)
                     .also { start += ms }
             }
         } else {

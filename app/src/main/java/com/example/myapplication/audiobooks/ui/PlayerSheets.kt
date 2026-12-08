@@ -637,7 +637,7 @@ internal fun ColumnScope.MoreSheetContent(
     SettingRow(strings.favorite, checked = favorite, onChange = { onFavorite() })
     Spacer(Modifier.height(3.dp))
     SettingRow(
-        title = if (strings.russian) "Усиление голоса" else "Voice Boost",
+        title = "Voice Boost",
         checked = state.voiceBoost,
         onChange = { checked ->
             state.voiceBoost = checked

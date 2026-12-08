@@ -151,7 +151,7 @@ import org.koin.compose.koinInject
 
 @Composable
 @UnstableApi
-fun AudiobookPlayerHost(language: AppLanguage = AppLanguage.RU, modifier: Modifier = Modifier) {
+fun AudiobookPlayerHost(language: AppLanguage = AppLanguage.EN, modifier: Modifier = Modifier) {
     val gate: AudiobookFeatureGate = koinInject()
     if (!gate.enabled && !BuildConfig.DEBUG) return
 

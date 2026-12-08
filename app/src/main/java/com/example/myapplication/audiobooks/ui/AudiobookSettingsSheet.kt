@@ -82,7 +82,6 @@ fun AudiobookSettingsSheet(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val isDark = isAppInDarkTheme()
-    val ru = language == AppLanguage.RU
 
     var cacheBytes by remember { mutableLongStateOf(streamCache.sizeBytes()) }
     var torrentBytes by remember { mutableLongStateOf(torrentEngine.storageBytes()) }
@@ -114,7 +113,7 @@ fun AudiobookSettingsSheet(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text(
-                text = if (ru) "Настройки AudPlayBooks" else "AudPlayBooks Settings",
+                text = "AudPlayBooks Settings",
                 fontFamily = SnProFamily,
                 fontWeight = FontWeight.Bold,
                 fontSize = 22.sp,
@@ -161,20 +160,20 @@ fun AudiobookSettingsSheet(
                 OutlinedTextField(
                     value = absUser,
                     onValueChange = { absUser = it },
-                    label = { Text(if (ru) "Логин" else "Username") },
+                    label = { Text("Username") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = absPass,
                     onValueChange = { absPass = it },
-                    label = { Text(if (ru) "Пароль" else "Password") },
+                    label = { Text("Password") },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (ru) "Разрешить HTTP (локальная сеть)" else "Allow HTTP (LAN)", Modifier.weight(1f), fontSize = 14.sp)
+                    Text("Allow HTTP (LAN)", Modifier.weight(1f), fontSize = 14.sp)
                     Switch(checked = absHttp, onCheckedChange = { absHttp = it })
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -182,7 +181,7 @@ fun AudiobookSettingsSheet(
                         onClick = {
                             val cfg = UserAccountConfig(absUser, absPass, absUrl, absHttp)
                             if (!cfg.isValidFor(UserAccountKind.AUDIOBOOKSHELF)) {
-                                MiniNotif.show(context, if (ru) "Заполните URL, логин и пароль" else "Fill URL, username & password")
+                                MiniNotif.show(context, "Fill URL, username & password")
                                 return@Button
                             }
                             scope.launch {
@@ -191,22 +190,22 @@ fun AudiobookSettingsSheet(
                                 }
                                 if (ok) {
                                     store.saveAccount(UserAccountKind.AUDIOBOOKSHELF, cfg)
-                                    MiniNotif.show(context, if (ru) "Audiobookshelf подключён" else "Audiobookshelf connected")
+                                    MiniNotif.show(context, "Audiobookshelf connected")
                                 } else {
-                                    MiniNotif.show(context, if (ru) "Ошибка входа Audiobookshelf" else "Audiobookshelf login failed")
+                                    MiniNotif.show(context, "Audiobookshelf login failed")
                                 }
                             }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = BrandOrange),
                     ) {
-                        Text(if (ru) "Проверить и сохранить" else "Test & Save")
+                        Text("Test & Save")
                     }
                     OutlinedButton(onClick = {
                         store.clearAccount(UserAccountKind.AUDIOBOOKSHELF)
                         absUrl = ""; absUser = ""; absPass = ""
-                        MiniNotif.show(context, if (ru) "Отключено" else "Cleared")
+                        MiniNotif.show(context, "Cleared")
                     }) {
-                        Text(if (ru) "Сброс" else "Clear")
+                        Text("Clear")
                     }
                 }
             }
@@ -224,20 +223,20 @@ fun AudiobookSettingsSheet(
                 OutlinedTextField(
                     value = subUser,
                     onValueChange = { subUser = it },
-                    label = { Text(if (ru) "Логин" else "Username") },
+                    label = { Text("Username") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
                     value = subPass,
                     onValueChange = { subPass = it },
-                    label = { Text(if (ru) "Пароль" else "Password") },
+                    label = { Text("Password") },
                     singleLine = true,
                     visualTransformation = PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (ru) "Разрешить HTTP (локальная сеть)" else "Allow HTTP (LAN)", Modifier.weight(1f), fontSize = 14.sp)
+                    Text("Allow HTTP (LAN)", Modifier.weight(1f), fontSize = 14.sp)
                     Switch(checked = subHttp, onCheckedChange = { subHttp = it })
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -245,22 +244,22 @@ fun AudiobookSettingsSheet(
                         onClick = {
                             val cfg = UserAccountConfig(subUser, subPass, subUrl, subHttp)
                             if (!cfg.isValidFor(UserAccountKind.SUBSONIC)) {
-                                MiniNotif.show(context, if (ru) "Заполните URL, логин и пароль" else "Fill URL, username & password")
+                                MiniNotif.show(context, "Fill URL, username & password")
                                 return@Button
                             }
                             store.saveAccount(UserAccountKind.SUBSONIC, cfg)
-                            MiniNotif.show(context, if (ru) "Subsonic сохранён" else "Subsonic saved")
+                            MiniNotif.show(context, "Subsonic saved")
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = BrandOrange),
                     ) {
-                        Text(if (ru) "Сохранить" else "Save")
+                        Text("Save")
                     }
                     OutlinedButton(onClick = {
                         store.clearAccount(UserAccountKind.SUBSONIC)
                         subUrl = ""; subUser = ""; subPass = ""
-                        MiniNotif.show(context, if (ru) "Отключено" else "Cleared")
+                        MiniNotif.show(context, "Cleared")
                     }) {
-                        Text(if (ru) "Сброс" else "Clear")
+                        Text("Clear")
                     }
                 }
             }
@@ -276,7 +275,7 @@ fun AudiobookSettingsSheet(
                 )
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        "${if (ru) "Аудиокэш" else "Stream cache"}: ${formatMb(cacheBytes)}",
+                        "Stream cache: ${formatMb(cacheBytes)}",
                         modifier = Modifier.weight(1f),
                         fontSize = 14.sp,
                     )
@@ -284,15 +283,15 @@ fun AudiobookSettingsSheet(
                         scope.launch {
                             withContext(Dispatchers.IO) { streamCache.clear() }
                             cacheBytes = streamCache.sizeBytes()
-                            MiniNotif.show(context, if (ru) "Кэш очищен" else "Stream cache cleared")
+                            MiniNotif.show(context, "Stream cache cleared")
                         }
                     }) {
-                        Text(if (ru) "Очистить" else "Clear")
+                        Text("Clear")
                     }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        "${if (ru) "Торренты" else "Torrent cache"}: ${formatMb(torrentBytes)}",
+                        "Torrent cache: ${formatMb(torrentBytes)}",
                         modifier = Modifier.weight(1f),
                         fontSize = 14.sp,
                     )
@@ -300,10 +299,10 @@ fun AudiobookSettingsSheet(
                         scope.launch {
                             withContext(Dispatchers.IO) { torrentEngine.clearAll() }
                             torrentBytes = torrentEngine.storageBytes()
-                            MiniNotif.show(context, if (ru) "Торренты удалены" else "Torrents cleared")
+                            MiniNotif.show(context, "Torrents cleared")
                         }
                     }) {
-                        Text(if (ru) "Очистить" else "Clear")
+                        Text("Clear")
                     }
                 }
             }

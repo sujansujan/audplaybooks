@@ -1,6 +1,6 @@
 # AudPlayBooks
 
-A standalone, audiobooks-only Android player extracted from [Phnem/Vetro](https://github.com/Phnem/Vetro), stripped of all anime/movie/TV/manga/sync/Whisper components and upgraded with disk stream caching, speech-tuned buffering, Voice Boost DSP, per-book playback speed, and improved torrent/server streaming.
+A standalone, **English-only** audiobooks Android player extracted from [Phnem/Vetro](https://github.com/Phnem/Vetro), stripped of all anime/movie/TV/manga/sync/Whisper components and all Russian UI/sources, and upgraded with offline-first library caching, built-in sequential downloading for instant torrent/HTTP streaming, speech-tuned buffering, and Voice Boost DSP.
 
 ## Attribution & License
 
@@ -10,12 +10,19 @@ The original MIT copyright notice and permission notice are preserved in [LICENS
 ## Audiobook Sources
 
 - **Self-hosted libraries:** Audiobookshelf (with chapter metadata and progress sync) & Subsonic / OpenSubsonic (Navidrome, Airsonic, Gonic)
-- **BitTorrent streaming (English):** `AudioBookBay` (search + Latest / Sci-Fi / Fantasy shelves + source filter) and `PirateBay` (`apibay.org`) via `libtorrent4j`
+- **BitTorrent streaming (English):** `AudioBookBay` (explicit search only, gently rate-limited) + `PirateBay` (`apibay.org`) + **Direct Magnet / Info-Hash paste** via `libtorrent4j` (`MagnetTorrentSource`)
 - **Public domain & English web sources:** Internet Archive (LibriVox & Audio Books & Poetry), RealAudiobooks, and `ipaudio` sites (`Golden Audiobooks`, `Full Length Audiobooks`, `Book Audiobooks`, `App Audiobooks`)
 - **Local device folders:** Storage Access Framework (`content://`) audio folders (`.mp3`, `.m4b`, `.m4a`, etc.)
 
-## Streaming & Playback Architecture
+## Offline-First Library & Zero-Nag Caching
 
+- **Personal Home Screen:** Home only shows books you have listened to, favorited, added from search, or imported—never scraping AudioBookBay or remote catalogs on startup.
+- **Persistent Metadata & Magnet Cache (`TorrentReleaseCache`):** Saved books store their metadata in SQLite and their magnet links / info-hashes in `torrent_releases.json` so reopening or streaming a saved book uses the built-in torrent client directly without touching tracker websites again.
+- **100% English UI:** All Russian UI strings, string tables, `values-ru` resources, and Russian Now Playing / chapter / notification strings have been removed.
+
+## Streaming, Built-in Downloader & Playback Architecture
+
+- **Built-in Sequential Downloader (`AudiobookDownloadManager`):** Every book details page provides a sequential **Download to Phone** control with live progress, speed, peer count, Pause/Resume/Delete, and a **Ready to stream** indicator so you can tap **Listen** immediately while the rest of the book finishes sequentially on disk.
 - **Lazy URI resolution + 2 GB LRU disk cache:** Tracks use stable `vetro-audio://track/<variant>/<index>` URIs resolved just-in-time via `ResolvingDataSource` + `ManifestResolver`. HTTP/HTTPS streams share Koin's `OkHttpClient` pool via `OkHttpDataSource` and cache chunks in Media3 `SimpleCache` keyed by the stable `vetro-audio://` URI so cached audio survives expiring signed URLs.
 - **Network-aware sequential background caching (`AudiobookStreamPrefetcher` & `TorrentCacheWindow`):**
   - **Unmetered Wi-Fi:** Sequentially caches the full audiobook in background (`CacheWriter` for HTTP streams, sequential piece priorities for torrents) while streaming starts immediately.

@@ -22,7 +22,8 @@ class AudiobookSearch(private val sources: List<AudiobookSource>) {
     suspend fun searchAll(query: String, timeoutMs: Long = SEARCH_TIMEOUT_MS, pages: Int = 1): List<SourceBook> =
         gatherWithGrace(
             blocks = sources.map { source ->
-                suspend { searchSource(source, query, pages, timeoutMs) }
+                val effectivePages = if (source.id.value == "audiobookbay") 1 else pages
+                suspend { searchSource(source, query, effectivePages, timeoutMs) }
             },
             hardTimeoutMs = timeoutMs,
             graceMs = GRACE_MS,

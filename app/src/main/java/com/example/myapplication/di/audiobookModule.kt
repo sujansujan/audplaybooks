@@ -35,12 +35,15 @@ import com.example.myapplication.audiobooks.domain.source.AudiobookSearch
 import com.example.myapplication.audiobooks.domain.source.AudiobookSource
 import com.example.myapplication.audiobooks.domain.source.ManifestResolver
 import com.example.myapplication.audiobooks.domain.source.OffMainSource
+import com.example.myapplication.audiobooks.playback.AudiobookDownloadManager
 import com.example.myapplication.audiobooks.playback.AudiobookLauncher
 import com.example.myapplication.audiobooks.playback.AudiobookStreamCache
 import com.example.myapplication.audiobooks.playback.NetworkState
 import com.example.myapplication.audiobooks.torrent.AudioBookBaySource
+import com.example.myapplication.audiobooks.torrent.MagnetTorrentSource
 import com.example.myapplication.audiobooks.torrent.PirateBaySource
 import com.example.myapplication.audiobooks.torrent.TorrentEngine
+import com.example.myapplication.audiobooks.torrent.TorrentReleaseCache
 import com.example.myapplication.audiobooks.ui.AudiobookPlayerState
 import com.example.myapplication.audiobooks.ui.details.BookDetailsViewModel
 import com.example.myapplication.audiobooks.ui.home.BooksHomeViewModel
@@ -67,6 +70,8 @@ val audiobookModule = module {
     }
     single { AudiobookStreamCache(androidContext()) }
     single { AudiobookMarkerStore(get()) }
+    single { TorrentReleaseCache(androidContext()) }
+    single { MagnetTorrentSource(site(get()), get(), get()) }
 
     single {
         val http = get<OkHttpClient>()
@@ -77,17 +82,19 @@ val audiobookModule = module {
     single(named(AUDIOBOOK_SOURCES)) {
         val http = get<OkHttpClient>()
         val accounts = get<PlaybackSourceConfigStore>()
+        val releases = get<TorrentReleaseCache>()
         buildList<AudiobookSource> {
             add(SubsonicSource(site(http), account = { accounts.account(UserAccountKind.SUBSONIC) }))
             add(get<AudiobookshelfSource>())
             if (TorrentEngine.isSupported) {
-                add(AudioBookBaySource(site(http), get<TorrentEngine>()))
+                add(AudioBookBaySource(abbSite(http), get<TorrentEngine>(), releases))
+                add(get<MagnetTorrentSource>())
             }
             add(InternetArchiveSource(site(http)))
             add(RealAudiobooksSource(site(http)))
             IpaudioWpSource.SITES.forEach { (id, name, base) -> add(IpaudioWpSource(site(http), id, name, base)) }
             if (TorrentEngine.isSupported) {
-                add(PirateBaySource(site(http), get<TorrentEngine>()))
+                add(PirateBaySource(site(http), get<TorrentEngine>(), releases))
             }
         }.map { OffMainSource(it) }
     }
@@ -124,6 +131,7 @@ val audiobookModule = module {
             alternatives = get(),
             catalog = null,
             pending = null,
+            magnetSource = get(),
         )
     }
 
@@ -171,6 +179,7 @@ val audiobookModule = module {
     }
 
     single { AudiobookPlayerState() }
+    single { AudiobookDownloadManager(androidContext(), get(), get(), get(), get(), get(), get()) }
     single { AudiobookLauncher(androidContext(), get(named(AUDIOBOOK_SOURCES)), get(), get(), get(), get(), get()) }
     single {
         LocalLibraryImporter(
@@ -197,7 +206,8 @@ val audiobookModule = module {
             coverFinder = get(),
             covers = get(),
             resolver = get(),
-            language = { AppLanguagePrefs.current(get(named("settings"))) },
+            downloadManager = get(),
+            language = { com.example.myapplication.network.AppLanguage.EN },
         )
     }
 }
@@ -212,3 +222,6 @@ private fun catalogApiBase(context: Context): String =
 
 private fun site(http: OkHttpClient) =
     SourceHttp(http, TokenBucketRateLimiter(maxTokens = 3.0, refillTokensPerSecond = 2.0))
+
+private fun abbSite(http: OkHttpClient) =
+    SourceHttp(http, TokenBucketRateLimiter(maxTokens = 1.0, refillTokensPerSecond = 0.25))

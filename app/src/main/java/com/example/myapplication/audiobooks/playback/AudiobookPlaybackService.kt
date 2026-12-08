@@ -68,7 +68,7 @@ class AudiobookPlaybackService : MediaLibraryService() {
     }
     /** Каталог для Android Auto: «Продолжить» и «Библиотека», запуск книги по идентификатору. */
     private val browseTree by lazy {
-        AudiobookBrowseTree(repository, chain) { Locale.getDefault().language == "ru" }
+        AudiobookBrowseTree(repository, chain) { false }
     }
     /** Книга, чьё «избранное» сейчас отражает сердце в системной карточке. */
     private var favoriteWork: String? = null
@@ -287,12 +287,11 @@ class AudiobookPlaybackService : MediaLibraryService() {
      * ними −15 / ▶ / +30. Иконка скорости показывает текущую скорость, сердце — состояние книги.
      */
     private fun mediaButtons(): List<CommandButton> {
-        val ru = Locale.getDefault().language == "ru"
         val speed = if (::player.isInitialized) player.playbackParameters.speed else 1f
         return buildList {
             add(
                 CommandButton.Builder(speedIcon(speed))
-                    .setDisplayName(if (ru) "Скорость ${formatSpeed(speed)}" else "Speed ${formatSpeed(speed)}")
+                    .setDisplayName("Speed ${formatSpeed(speed)}")
                     .setSessionCommand(AudiobookSessionCommands.cycleSpeed)
                     .setSlots(CommandButton.SLOT_OVERFLOW)
                     .build(),
@@ -315,14 +314,7 @@ class AudiobookPlaybackService : MediaLibraryService() {
             if (favoriteWork != null) {
                 add(
                     CommandButton.Builder(if (isFavorite) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED)
-                        .setDisplayName(
-                            when {
-                                ru && isFavorite -> "Убрать из избранного"
-                                ru -> "В избранное"
-                                isFavorite -> "Remove from favorites"
-                                else -> "Add to favorites"
-                            },
-                        )
+                        .setDisplayName(if (isFavorite) "Remove from favorites" else "Add to favorites")
                         .setSessionCommand(AudiobookSessionCommands.toggleFavorite)
                         .setSlots(CommandButton.SLOT_OVERFLOW)
                         .build(),

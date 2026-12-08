@@ -70,11 +70,8 @@ class BookSearchAdder(
     /** Каталог книг — первый источник; null — только аудио-источники, как раньше. */
     private val catalog: BookCatalog? = null,
     private val pending: JsonMapFileStore<PendingCatalogAudio>? = null,
+    private val magnetSource: com.example.myapplication.audiobooks.torrent.MagnetTorrentSource? = null,
     private val nowMs: () -> Long = System::currentTimeMillis,
-    /**
-     * Книги, которые нашли чужие сайты, а каталога Vetro среди совпадений нет: уходят владельцу, чтобы пополнить каталог
-     * (только если пользователь включил сбор в настройках; без него вызывающий код ничего не делает).
-     */
     private val onExternalOnly: (List<SourceBook>) -> Unit = {},
 ) {
     /** Записи каталога из последней выдачи: «Добавить» по ключу достаёт отсюда автора, год и обложку. */
@@ -158,6 +155,14 @@ class BookSearchAdder(
     val libraryTitles: Flow<Set<String>> = repository.library().map { books -> books.map { key(it.title) }.toSet() }
 
     fun key(title: String): String = WorkMatch.titleKey(title)
+
+    suspend fun importMagnet(rawInput: String): SourceBook? {
+        val mag = magnetSource ?: return null
+        val details = mag.importMagnetOrHash(rawInput) ?: return null
+        val opened = repository.saveOpened(mag, details)
+        repository.setInLibrary(opened.workId, true)
+        return details.book
+    }
 
     /** Страница книги у источника → записи в БД → в библиотеку. false — источник книгу не отдал. */
     suspend fun add(book: SourceBook): Boolean {

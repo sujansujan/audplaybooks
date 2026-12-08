@@ -87,21 +87,39 @@ class AudiobookLauncher(
 
     private suspend fun playOn(book: SourceBook, startFraction: Float?, startGlobalMs: Long?, startChapter: Int?): Result {
         val source = sources.firstOrNull { it.id == book.ref.source } ?: return Result.Unavailable
-        val details = when (val r = source.details(book.ref)) {
-            is SourceResult.Ok -> r.value
-            is SourceResult.Restricted -> return Result.Restricted
-            is SourceResult.Failed -> return Result.Unavailable
+        val variantId = source.variantOf(book.ref)
+        val cached = repository.localBook(variantId)
+        val opened: OpenedBook
+        val shownBook: SourceBook
+        if (cached != null) {
+            opened = cached.opened
+            shownBook = SourceBook(
+                ref = book.ref,
+                title = cached.title,
+                authors = cached.authors,
+                narrators = cached.narrators,
+                coverUrl = cached.coverUrl,
+                durationSec = cached.durationMs?.div(1000),
+                genres = cached.genres,
+                year = cached.year,
+            )
+        } else {
+            val details = when (val r = source.details(book.ref)) {
+                is SourceResult.Ok -> r.value
+                is SourceResult.Restricted -> return Result.Restricted
+                is SourceResult.Failed -> return Result.Unavailable
+            }
+            opened = repository.saveOpened(source, details)
+            repository.setInLibrary(opened.workId, true)
+            shownBook = repository.withPeople(opened, details.book)
         }
-        val opened = repository.saveOpened(source, details)
         val manifest = runSuspendCatching { resolver.manifest(opened.variantId) }.getOrElse { return Result.Unavailable }
-        // Автор и чтец — как их поправил пользователь, а не как написал сайт.
-        val d = repository.withPeople(opened, details.book)
         return runSuspendCatching {
-            start(opened, manifest, d.title, d.authors.joinToString(", "), d.narrators.joinToString(", "), d.coverUrl,
-                startFraction, startGlobalMs, startChapter)
-            // Пока книга играет, находим её копии на других сайтах: если сайт отвалится посреди
-            // прослушивания, плеер перейдёт на следующее звено сразу, без поиска.
-            background.launch { runSuspendCatching { chain.discover(opened.narrationId) } }
+            start(
+                opened, manifest, shownBook.title, shownBook.authors.joinToString(", "),
+                shownBook.narrators.joinToString(", "), shownBook.coverUrl,
+                startFraction, startGlobalMs, startChapter,
+            )
             Result.Started
         }.getOrElse { if (it is kotlinx.coroutines.CancellationException) throw it else Result.Unavailable }
     }

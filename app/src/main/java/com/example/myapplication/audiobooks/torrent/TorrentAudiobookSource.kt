@@ -64,7 +64,7 @@ abstract class TorrentAudiobookSource(
             chapters = audio.mapIndexed { i, fileIndex ->
                 val ms = durationsSec[i] * 1000
                 val name = files.fileName(fileIndex).substringBeforeLast('.')
-                Chapter(i, SiteText.chapterTitle(name) ?: "Глава ${i + 1}", start, ms).also { start += ms }
+                Chapter(i, SiteText.chapterTitle(name) ?: "Chapter ${i + 1}", start, ms).also { start += ms }
             },
             resolvedAt = nowMs(),
             expiresAt = null,

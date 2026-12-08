@@ -21,8 +21,7 @@ object AppLanguagePrefs {
 
     val DEFAULT: AppLanguage = AppLanguage.EN
 
-    fun parse(raw: String?): AppLanguage =
-        AppLanguage.entries.firstOrNull { it.name == raw } ?: DEFAULT
+    fun parse(raw: String?): AppLanguage = DEFAULT
 
     fun from(prefs: Preferences): AppLanguage = parse(prefs[KEY])
 

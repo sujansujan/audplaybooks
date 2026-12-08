@@ -28,10 +28,11 @@ import com.example.myapplication.audiobooks.domain.source.SourceBook
 import com.example.myapplication.audiobooks.domain.source.SourceBookDetails
 import com.example.myapplication.audiobooks.domain.source.SourceBookRef
 import com.example.myapplication.audiobooks.domain.source.SourceResult
+import com.example.myapplication.audiobooks.playback.AudiobookDownloadManager
 import com.example.myapplication.audiobooks.playback.AudiobookLauncher
+import com.example.myapplication.audiobooks.playback.BookDownloadState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -66,7 +67,8 @@ class BookDetailsViewModel(
     private val covers: BookCoverManager? = null,
     /** Манифест своей папки: из него берутся главы и их длины. */
     private val resolver: ManifestResolver? = null,
-    private val language: suspend () -> AppLanguage = { AppLanguage.RU },
+    private val downloadManager: AudiobookDownloadManager? = null,
+    private val language: suspend () -> AppLanguage = { AppLanguage.EN },
 ) : ViewModel() {
 
     private val _state = MutableStateFlow(BookDetailsState(source = sourceId, key = key))
@@ -76,6 +78,14 @@ class BookDetailsViewModel(
         .map { it.opened?.workId }
         .flatMapLatest { id -> id?.let(repository::isFavorite) ?: flowOf(false) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    val downloadState: StateFlow<BookDownloadState> = _state
+        .map { it.opened?.variantId?.value ?: "${it.source}:${it.key}" }
+        .flatMapLatest { vid ->
+            downloadManager?.downloads?.map { map -> map[vid] ?: BookDownloadState(vid) }
+                ?: flowOf(BookDownloadState(vid))
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BookDownloadState("$sourceId:$key"))
 
     private var loadJob: Job? = null
     private var coverJob: Job? = null
@@ -210,18 +220,38 @@ class BookDetailsViewModel(
 
     fun listen(fromChapter: Int? = null) {
         val details = _state.value.details ?: return
+        val opened = _state.value.opened
         _state.update { it.copy(launching = true, launchFailed = false) }
         viewModelScope.launch {
-            // Глава — индексом: у части сайтов длины глав известны только после запуска.
+            opened?.let { runSuspendCatching { repository.setInLibrary(it.workId, true) } }
             val result = if (details.book.ref.source.value == LOCAL_SOURCE_ID) {
-                // Своя папка: страницы у сайта нет, играем её напрямую.
-                _state.value.opened?.let { launcher.playLocal(it, startChapter = fromChapter) }
+                opened?.let { launcher.playLocal(it, startChapter = fromChapter) }
                     ?: AudiobookLauncher.Result.Unavailable
             } else {
                 launcher.play(details.book, startChapter = fromChapter)
             }
             _state.update { it.copy(launching = false, launchFailed = result != AudiobookLauncher.Result.Started) }
         }
+    }
+
+    fun startDownload() {
+        val opened = _state.value.opened ?: return
+        downloadManager?.startDownload(opened.variantId, opened.workId)
+    }
+
+    fun pauseDownload() {
+        val opened = _state.value.opened ?: return
+        downloadManager?.pauseDownload(opened.variantId)
+    }
+
+    fun resumeDownload() {
+        val opened = _state.value.opened ?: return
+        downloadManager?.resumeDownload(opened.variantId, opened.workId)
+    }
+
+    fun deleteDownload() {
+        val opened = _state.value.opened ?: return
+        downloadManager?.deleteDownload(opened.variantId)
     }
 
     fun toggleFavorite() {
@@ -244,12 +274,35 @@ class BookDetailsViewModel(
                 restricted = false, launchFailed = false, chapterTitles = emptyList())
         }
         loadJob = viewModelScope.launch {
+            val variantId = source.variantOf(SourceBookRef(source.id, key))
+            val cached = repository.localBook(variantId)
+            if (cached != null) {
+                val cachedBook = SourceBook(
+                    ref = SourceBookRef(source.id, key),
+                    title = cached.title,
+                    authors = cached.authors,
+                    narrators = cached.narrators,
+                    coverUrl = cached.coverUrl,
+                    durationSec = cached.durationMs?.div(1000),
+                    genres = cached.genres,
+                    year = cached.year,
+                )
+                val cachedDetails = SourceBookDetails(
+                    book = cachedBook,
+                    description = cached.description,
+                    chapterDurationsSec = emptyList(),
+                )
+                val progress = repository.progress(cached.opened.narrationId)
+                _state.update { it.copy(loading = false, details = cachedDetails, opened = cached.opened, progress = progress) }
+                downloadManager?.refreshState(variantId)
+                followUp(cachedDetails, cached.opened)
+                return@launch
+            }
+
             val r = source.details(SourceBookRef(source.id, key))
             val details = when (r) {
                 is SourceResult.Ok -> r.value
                 is SourceResult.Restricted, is SourceResult.Failed -> {
-                    // Этот сайт книгу не отдал (фрагмент ЛитРеса, убрана, сайт лёг) — открываем ту же
-                    // книгу на другом сайте, а не страницу «недоступно».
                     val alt = if (allowFallback) fallbackFor(source) else null
                     if (alt != null) {
                         load(alt.ref.source.value, alt.ref.key, allowFallback = false)
@@ -263,17 +316,10 @@ class BookDetailsViewModel(
             }
             val opened = repository.saveOpened(source, details)
             val progress = repository.progress(opened.narrationId)
-            // Автор и чтец — как их поправил пользователь, а не как написал сайт.
             val shown = details.copy(book = repository.withPeople(opened, details.book))
             _state.update { it.copy(loading = false, details = shown, opened = opened, progress = progress) }
-            followUp(details, opened) {
-                details.authorShelfId?.let { id ->
-                    (source.shelf(id) as? SourceResult.Ok)?.value.orEmpty()
-                        .filter { normalize(it.title) != normalize(details.book.title) }
-                        .distinctBy { normalize(it.title) }
-                        .take(AUTHOR_BOOKS)
-                }.orEmpty()
-            }
+            downloadManager?.refreshState(opened.variantId)
+            followUp(details, opened)
         }
     }
 
@@ -326,51 +372,22 @@ class BookDetailsViewModel(
                     chapterTitles = chapters.map { c -> c.title },
                 )
             }
-            // Других книг автора «на сайте» у папки нет — секция не показывается.
-            followUp(details, record.opened) { emptyList() }
+            followUp(details, record.opened)
         }
     }
 
-    /**
-     * Остальное — после основной карточки и независимо: не нашлось — секции просто нет. Обложка
-     * живёт в БД (смена из меню и находка из каталогов видны сразу), произведение за озвучкой и
-     * другие озвучки подтягиваются по названию и автору.
-     */
     private suspend fun CoroutineScope.followUp(
         details: SourceBookDetails,
         opened: OpenedBook,
-        authorBooks: suspend () -> List<SourceBook>,
     ) {
         coverJob?.cancel()
         coverJob = viewModelScope.launch {
             repository.coverUrl(opened.workId).collect { url -> _state.update { it.copy(cover = url) } }
         }
-        // Обложки нет — ищем в каталогах; находка ложится в произведение и видна на полках.
         if (coverFinder != null && repository.coverInfo(opened.workId)?.coverUrl.isNullOrBlank()) {
             launch {
                 runSuspendCatching { coverFinder.first(details.book.title, details.book.authors) }.getOrNull()
                     ?.let { runSuspendCatching { repository.setCover(opened.workId, it) } }
-            }
-        }
-        val narrations = async { narrationsOf(details) }
-        val work = async {
-            workEnrichment?.let { enrichment ->
-                runSuspendCatching {
-                    enrichment.lookup(details.book.title, details.book.authors, details.description, language())
-                }.getOrNull()
-            }
-        }
-        val byAuthor = async { authorBooks() }
-        val info = work.await()
-        _state.update { it.copy(narrations = narrations.await(), authorBooks = byAuthor.await(), work = info) }
-        // Подробности каталога (жанры, серия, описание, оригинал) остаются в произведении: видны на полках и без сети.
-        info?.catalog?.let { catalog ->
-            try {
-                repository.applyCatalogDetails(opened.workId, catalog, english = language() != AppLanguage.RU)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                // не получилось записать — на экране подробности всё равно есть
             }
         }
     }

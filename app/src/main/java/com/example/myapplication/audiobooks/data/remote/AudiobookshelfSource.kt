@@ -85,7 +85,7 @@ class AudiobookshelfSource(
         val chapters = parsed.chapters.ifEmpty {
             var start = 0L
             parsed.tracks.mapIndexed { i, t ->
-                Chapter(i, SiteText.chapterTitle(t.title) ?: "Глава ${i + 1}", start, t.durationMs).also { start += t.durationMs ?: 0 }
+                Chapter(i, SiteText.chapterTitle(t.title) ?: "Chapter ${i + 1}", start, t.durationMs).also { start += t.durationMs ?: 0 }
             }.takeIf { parsed.tracks.all { it.durationMs != null } }.orEmpty()
         }
         // Токен новых серверов живёт около часа: манифест устаревает раньше, и ссылки пересобираются.
@@ -213,7 +213,7 @@ internal object AudiobookshelfParser {
         val chapters = media.arr("chapters").orEmpty().mapNotNull { it as? JsonObject }.mapIndexedNotNull { i, c ->
             val start = c.num("start") ?: return@mapIndexedNotNull null
             val end = c.num("end")
-            Chapter(i, c.text("title") ?: "Глава ${i + 1}", (start * 1000).toLong(), end?.let { ((it - start) * 1000).toLong() })
+            Chapter(i, c.text("title") ?: "Chapter ${i + 1}", (start * 1000).toLong(), end?.let { ((it - start) * 1000).toLong() })
         }
         val meta = media.obj("metadata")
         return ParsedItem(

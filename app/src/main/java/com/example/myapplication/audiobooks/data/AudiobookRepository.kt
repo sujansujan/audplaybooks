@@ -42,7 +42,7 @@ class AudiobookRepository(
         people?.load()
         val book = details.book
         val variantId = source.variantOf(book.ref)
-        val language = source.languages.singleOrNull() ?: BookLanguage.RU
+        val language = source.languages.singleOrNull() ?: BookLanguage.EN
         q.transactionWithResult {
             val existing = q.variantById(variantId.value).executeAsOneOrNull()
             val narration = existing?.let { q.narrationById(it.narration_id).executeAsOneOrNull() }
@@ -344,7 +344,7 @@ class AudiobookRepository(
                     series_index = work?.series_index,
                     description = meta.description ?: work?.description,
                     genres_json = json.encodeToString(meta.genres),
-                    language = meta.language ?: work?.language ?: BookLanguage.RU.name,
+                    language = meta.language ?: work?.language ?: BookLanguage.EN.name,
                     year = meta.year?.toLong() ?: work?.year,
                     is_collection = work?.is_collection ?: 0,
                     cover_url = meta.coverUrl ?: work?.cover_url,

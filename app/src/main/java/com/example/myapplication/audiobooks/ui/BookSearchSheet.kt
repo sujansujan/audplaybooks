@@ -60,6 +60,7 @@ import coil3.compose.AsyncImage
 import com.example.myapplication.audiobooks.data.BookSearchAdder
 import com.example.myapplication.audiobooks.data.SearchScope
 import com.example.myapplication.audiobooks.domain.source.SourceBook
+import com.example.myapplication.audiobooks.torrent.MagnetTorrentSource
 import com.example.myapplication.network.AppLanguage
 import com.example.myapplication.ui.shared.mininotif.MiniNotif
 import com.example.myapplication.ui.shared.theme.BrandOrange
@@ -83,7 +84,6 @@ fun BookSearchOverlay(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val isDark = isAppInDarkTheme()
-    val ru = language == AppLanguage.RU
 
     var query by remember { mutableStateOf("") }
     var selectedScope by remember { mutableStateOf(SearchScope.ALL) }
@@ -91,15 +91,40 @@ fun BookSearchOverlay(
     var searching by remember { mutableStateOf(false) }
     var searchedOnce by remember { mutableStateOf(false) }
     var addingKey by remember { mutableStateOf<String?>(null) }
+    var importingMagnet by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
+    val isMagnetQuery = remember(query) { MagnetTorrentSource.looksLikeMagnetOrHash(query) }
 
     LaunchedEffect(Unit) {
         runCatching { focusRequester.requestFocus() }
     }
 
+    fun runMagnetImport() {
+        val q = query.trim()
+        if (!MagnetTorrentSource.looksLikeMagnetOrHash(q) || importingMagnet) return
+        scope.launch {
+            importingMagnet = true
+            try {
+                val imported = adder.importMagnet(q)
+                if (imported != null) {
+                    MiniNotif.show(context, "Added torrent audiobook to library")
+                    onOpenBook(imported)
+                } else {
+                    MiniNotif.show(context, "Could not fetch torrent metadata yet")
+                }
+            } finally {
+                importingMagnet = false
+            }
+        }
+    }
+
     fun runSearch(targetScope: SearchScope = selectedScope) {
         val q = query.trim()
         if (q.isEmpty()) return
+        if (MagnetTorrentSource.looksLikeMagnetOrHash(q)) {
+            runMagnetImport()
+            return
+        }
         scope.launch {
             searching = true
             searchedOnce = true
@@ -131,7 +156,7 @@ fun BookSearchOverlay(
             IconButton(onClick = onClose) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = if (ru) "Назад" else "Back",
+                    contentDescription = "Back",
                     tint = MaterialTheme.colorScheme.onBackground,
                 )
             }
@@ -144,7 +169,7 @@ fun BookSearchOverlay(
                 singleLine = true,
                 placeholder = {
                     Text(
-                        text = if (ru) "Название, автор или чтец" else "Title, author, or narrator",
+                        text = "Title, author, narrator, or magnet/hash",
                         fontFamily = SnProFamily,
                     )
                 },
@@ -198,6 +223,45 @@ fun BookSearchOverlay(
         Spacer(Modifier.height(10.dp))
 
         when {
+            isMagnetQuery -> {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.padding(horizontal = 24.dp),
+                    ) {
+                        Text(
+                            text = "Magnet / Info-hash detected",
+                            color = MaterialTheme.colorScheme.onBackground,
+                            fontFamily = SnProFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 18.sp,
+                        )
+                        Text(
+                            text = "Resolve metadata with the built-in BitTorrent client and stream sequentially without connecting to AudioBookBay.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontFamily = SnProFamily,
+                            fontSize = 14.sp,
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(BrandOrange)
+                                .clickable(enabled = !importingMagnet) { runMagnetImport() }
+                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                        ) {
+                            if (importingMagnet) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = androidx.compose.ui.graphics.Color.White)
+                                    Text("Fetching torrent metadata…", color = androidx.compose.ui.graphics.Color.White, fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                }
+                            } else {
+                                Text("Add via Built-in Torrent Client", color = androidx.compose.ui.graphics.Color.White, fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            }
+                        }
+                    }
+                }
+            }
             searching -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = BrandOrange)
@@ -316,11 +380,7 @@ fun BookSearchOverlay(
                                             addingKey = null
                                             MiniNotif.show(
                                                 context,
-                                                if (ok) {
-                                                    if (ru) "Добавлено в библиотеку" else "Added to library"
-                                                } else {
-                                                    if (ru) "Не удалось добавить" else "Could not add book"
-                                                },
+                                                if (ok) "Added to library" else "Could not add book",
                                             )
                                         }
                                     },

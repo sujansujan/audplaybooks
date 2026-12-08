@@ -31,7 +31,7 @@ class SiteTextTest {
 
     @Test
     fun `chapter names`() {
-        assertEquals("Часть 1", SiteText.chapterTitle("1: Часть 1"))
+        assertEquals("Part 1", SiteText.chapterTitle("1: Part 1"))
         assertNull(SiteText.chapterTitle("01_02_00_Besslavnoe_nachalo"))
         assertNull(SiteText.chapterTitle("01_01"))
     }

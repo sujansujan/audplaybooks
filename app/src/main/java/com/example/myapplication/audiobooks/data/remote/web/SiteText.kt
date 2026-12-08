@@ -45,12 +45,17 @@ object SiteText {
      */
     fun chapterTitle(raw: String?): String? {
         val t = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        if (!t.any { it in 'а'..'я' || it in 'А'..'Я' || it == 'ё' || it == 'Ё' }) return null
-        return t.replace('_', ' ')
-            .replace(Regex("""^\s*\d+\s*[:.)\-]\s*"""), "")
-            .replace(Regex("""\.mp3$""", RegexOption.IGNORE_CASE), "")
+        val cleaned = t.replace('_', ' ')
+            .replace(Regex("""\.(?:mp3|m4b|m4a|aac|ogg|opus|flac|wav)$""", RegexOption.IGNORE_CASE), "")
             .trim()
-            .takeIf { it.isNotEmpty() }
+        // Reject raw numeric / track-prefix filename patterns like "01_02_00_besslavnoe_nachalo" or "01_01"
+        if (Regex("""^\d+\s+\d+.*""").matches(cleaned)) return null
+        if (Regex("""^(?:track|part|chapter|disk|disc|cd)?\s*\d[\d\s\-]*$""", RegexOption.IGNORE_CASE).matches(cleaned)) {
+            val bare = cleaned.replace(Regex("""^\s*\d+\s*[:.)\-]\s*"""), "").trim()
+            return if (bare.any { it in 'A'..'Z' || it in 'a'..'z' }) bare else null
+        }
+        val title = cleaned.replace(Regex("""^\s*\d+\s*[:.)\-]\s*"""), "").trim()
+        return title.takeIf { it.any { c -> c in 'A'..'Z' || c in 'a'..'z' } }
     }
 
     /**

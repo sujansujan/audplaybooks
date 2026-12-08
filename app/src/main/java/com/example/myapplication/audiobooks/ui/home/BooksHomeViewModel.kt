@@ -98,36 +98,7 @@ class BooksHomeViewModel(
     private val _launch = MutableStateFlow<LaunchState>(LaunchState.Idle)
     val launch: StateFlow<LaunchState> = _launch.asStateFlow()
 
-    init {
-        // Папки, добавленные раньше отдельной страницей, — в библиотеку (один раз на папку).
-        viewModelScope.launch {
-            runSuspendCatching { importer.syncExisting() }
-            // Потом — обложки книгам, у которых их нет (каталоги и английские названия).
-            runSuspendCatching { importer.backfillCovers() }
-        }
-        viewModelScope.launch {
-            _weekListenedMs.value = repository.listenedSince(System.currentTimeMillis() - WEEK_MS)
-        }
-        viewModelScope.launch {
-            val keys = listOf(BooksCatalog.SHOWCASE_KEY) + shelves.map { it.key }
-            // Сначала всё из кэша — дом появляется целиком; потом по очереди обновляем устаревшее.
-            keys.forEach { key -> catalog.cached(key)?.let { put(key, it) } }
-            keys.forEach { key ->
-                val cached = _content.value[key]
-                if (cached == null || catalog.isStale(cached)) refresh(key)
-            }
-        }
-    }
-
-    fun retry(key: String) {
-        viewModelScope.launch { refresh(key) }
-    }
-
-    private suspend fun refresh(key: String) {
-        _failed.update { it - key }
-        val fresh = if (key == BooksCatalog.SHOWCASE_KEY) catalog.refreshShowcase() else catalog.refreshShelf(key)
-        if (fresh != null) put(key, fresh) else if (_content.value[key] == null) _failed.update { it + key }
-    }
+    fun retry(key: String) = Unit
 
     fun play(book: CachedBook) {
         if (!book.playable || _launch.value is LaunchState.Starting) return
@@ -136,17 +107,22 @@ class BooksHomeViewModel(
 
     fun resume(item: ContinueItem, expand: Boolean = false) {
         val variant = item.variantId?.value ?: return
-        // Своя книга (папка на телефоне) страницы у сайта не имеет: запускаем её как локальную, иначе
-        // «Продолжить» искал бы несуществующий источник и минутами обходил сайты, прежде чем сдаться.
+        if (_launch.value is LaunchState.Starting) return
+        val variantId = com.example.myapplication.audiobooks.domain.model.VariantId(variant)
         if (variant.startsWith(com.example.myapplication.audiobooks.data.local.LocalFolderSource.PREFIX)) {
-            if (_launch.value is LaunchState.Starting) return
-            start(variant) { launcher.playLocal(OpenedBook(item.workId, item.narrationId, com.example.myapplication.audiobooks.domain.model.VariantId(variant)), expand = expand) }
+            start(variant) { launcher.playLocal(OpenedBook(item.workId, item.narrationId, variantId), expand = expand) }
             return
         }
-        val source = variant.substringBefore(':')
-        val key = variant.substringAfter(':')
-        val book = CachedBook(source, key, item.title, item.authors, item.narrators, item.coverUrl, null, 1)
-        start(key) { launcher.play(book.toSourceBook(), expand = expand) }
+        start(variant) {
+            if (repository.localBook(variantId) != null) {
+                launcher.playLocal(OpenedBook(item.workId, item.narrationId, variantId), expand = expand)
+            } else {
+                val source = variant.substringBefore(':')
+                val key = variant.substringAfter(':')
+                val book = CachedBook(source, key, item.title, item.authors, item.narrators, item.coverUrl, null, 1)
+                launcher.play(book.toSourceBook(), expand = expand)
+            }
+        }
     }
 
     fun consumeLaunch() {

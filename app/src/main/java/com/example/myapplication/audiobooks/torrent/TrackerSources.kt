@@ -58,16 +58,15 @@ internal fun containsCyrillic(text: String): Boolean = CYRILLIC_REGEX.containsMa
  * AudioBookBay — крупнейший англоязычный трекер аудиокниг. На странице — Info Hash и список
  * трекеров, из них собирается magnet; формат и битрейт — в описании.
  */
-class AudioBookBaySource(web: SourceHttp, engine: TorrentEngine) : TorrentAudiobookSource(web, engine) {
+class AudioBookBaySource(
+    web: SourceHttp,
+    engine: TorrentEngine,
+    private val releaseCache: TorrentReleaseCache? = null,
+) : TorrentAudiobookSource(web, engine) {
     override val id = SourceId("audiobookbay")
     override val displayName = "AudioBookBay"
     override val languages = setOf(BookLanguage.EN)
     override val infrastructureGroup = "bittorrent"
-    override val shelves = listOf(
-        SourceShelf("latest", "AudioBookBay: Latest", "Recent English audiobook torrents"),
-        SourceShelf("scifi", "AudioBookBay: Sci-Fi", "Science fiction & cyberpunk audiobooks"),
-        SourceShelf("fantasy", "AudioBookBay: Fantasy", "Fantasy audiobooks"),
-    )
 
     override suspend fun search(query: String, page: Int): SourceResult<List<SourceBook>> {
         val q = URLEncoder.encode(query.trim().lowercase(), "UTF-8")
@@ -75,27 +74,27 @@ class AudioBookBaySource(web: SourceHttp, engine: TorrentEngine) : TorrentAudiob
         return web.get(BASE + path).mapOk { AudioBookBayParser.parseSearch(it, id) }
     }
 
-    override suspend fun shelf(id: String, page: Int): SourceResult<List<SourceBook>> {
-        val path = when (id) {
-            "latest" -> if (page > 0) "/page/${page + 1}/" else "/"
-            "scifi" -> if (page > 0) "/audio-books/type/sci-fi/page/${page + 1}/" else "/audio-books/type/sci-fi/"
-            "fantasy" -> if (page > 0) "/audio-books/type/fantasy/page/${page + 1}/" else "/audio-books/type/fantasy/"
-            else -> return super.shelf(id, page)
-        }
-        return web.get(BASE + path).mapOk { AudioBookBayParser.parseSearch(it, this.id) }
-    }
-
     override suspend fun details(ref: SourceBookRef): SourceResult<SourceBookDetails> = topic(ref.key).mapOk { it.details }
 
-    override suspend fun release(key: String): SourceResult<TorrentRelease> = topic(key).parseOk { topic ->
-        val hash = topic.hash ?: return@parseOk SourceResult.Failed(FailureKind.PARSE)
-        val trackers = (topic.trackers + PirateBayParser.TRACKERS).distinct()
-        SourceResult.Ok(TorrentRelease(TorrentLink.magnet(hash, topic.details.book.title, trackers), topic.kbps))
+    override suspend fun release(key: String): SourceResult<TorrentRelease> {
+        releaseCache?.get(id, key)?.let { return SourceResult.Ok(it) }
+        return topic(key).parseOk { topic ->
+            val hash = topic.hash ?: return@parseOk SourceResult.Failed(FailureKind.PARSE)
+            val trackers = (topic.trackers + PirateBayParser.TRACKERS).distinct()
+            val rel = TorrentRelease(TorrentLink.magnet(hash, topic.details.book.title, trackers), topic.kbps)
+            releaseCache?.put(id, key, rel)
+            SourceResult.Ok(rel)
+        }
     }
 
     private suspend fun topic(key: String): SourceResult<AudioBookBayParser.Topic> =
         web.get("$BASE/abss/$key/").parseOk { html ->
-            AudioBookBayParser.parseTopic(html, id, key)?.let { SourceResult.Ok(it) } ?: SourceResult.Failed(FailureKind.PARSE)
+            val parsed = AudioBookBayParser.parseTopic(html, id, key) ?: return@parseOk SourceResult.Failed(FailureKind.PARSE)
+            parsed.hash?.let { hash ->
+                val trackers = (parsed.trackers + PirateBayParser.TRACKERS).distinct()
+                releaseCache?.put(id, key, TorrentRelease(TorrentLink.magnet(hash, parsed.details.book.title, trackers), parsed.kbps))
+            }
+            SourceResult.Ok(parsed)
         }
 
     companion object {
@@ -175,7 +174,11 @@ internal object AudioBookBayParser {
  * The Pirate Bay через открытый JSON apibay: раздел «Audio books» (102). Хеш и сидеры есть сразу в
  * выдаче, описание — `t.php`. Magnet собирается из хеша и открытых трекеров.
  */
-class PirateBaySource(web: SourceHttp, engine: TorrentEngine) : TorrentAudiobookSource(web, engine) {
+class PirateBaySource(
+    web: SourceHttp,
+    engine: TorrentEngine,
+    private val releaseCache: TorrentReleaseCache? = null,
+) : TorrentAudiobookSource(web, engine) {
     override val id = SourceId("piratebay")
     override val displayName = "The Pirate Bay"
     override val languages = setOf(BookLanguage.EN)
@@ -189,17 +192,122 @@ class PirateBaySource(web: SourceHttp, engine: TorrentEngine) : TorrentAudiobook
 
     override suspend fun details(ref: SourceBookRef): SourceResult<SourceBookDetails> = torrent(ref.key).mapOk { it.first }
 
-    override suspend fun release(key: String): SourceResult<TorrentRelease> = torrent(key).mapOk { (details, hash) ->
-        TorrentRelease(TorrentLink.magnet(hash, details.book.title, PirateBayParser.TRACKERS))
+    override suspend fun release(key: String): SourceResult<TorrentRelease> {
+        releaseCache?.get(id, key)?.let { return SourceResult.Ok(it) }
+        return torrent(key).mapOk { (details, hash) ->
+            val rel = TorrentRelease(TorrentLink.magnet(hash, details.book.title, PirateBayParser.TRACKERS))
+            releaseCache?.put(id, key, rel)
+            rel
+        }
     }
 
     private suspend fun torrent(key: String): SourceResult<Pair<SourceBookDetails, String>> =
         web.get("$API/t.php?id=$key").parseOk { body ->
-            PirateBayParser.parseTorrent(body, id, key)?.let { SourceResult.Ok(it) } ?: SourceResult.Failed(FailureKind.PARSE)
+            val parsed = PirateBayParser.parseTorrent(body, id, key) ?: return@parseOk SourceResult.Failed(FailureKind.PARSE)
+            releaseCache?.put(
+                id,
+                key,
+                TorrentRelease(TorrentLink.magnet(parsed.second, parsed.first.book.title, PirateBayParser.TRACKERS)),
+            )
+            SourceResult.Ok(parsed)
         }
 
     companion object {
         const val API = "https://apibay.org"
+    }
+}
+
+/**
+ * Direct magnet URI or 40-char SHA-1 info-hash source: uses DHT + trackers via [TorrentEngine]
+ * directly without touching AudioBookBay or any HTTP tracker site.
+ */
+class MagnetTorrentSource(
+    web: SourceHttp,
+    private val engine: TorrentEngine,
+    private val releaseCache: TorrentReleaseCache,
+) : TorrentAudiobookSource(web, engine) {
+    override val id = SourceId("magnet")
+    override val displayName = "Magnet / Torrent"
+    override val languages = setOf(BookLanguage.EN)
+    override val infrastructureGroup = "bittorrent"
+
+    override suspend fun search(query: String, page: Int): SourceResult<List<SourceBook>> =
+        SourceResult.Ok(emptyList())
+
+    override suspend fun details(ref: SourceBookRef): SourceResult<SourceBookDetails> {
+        val rel = releaseCache.get(id, ref.key)
+            ?: TorrentRelease(TorrentLink.magnet(ref.key, null, PirateBayParser.TRACKERS))
+        return detailsFromRelease(ref.key, rel)
+            ?.let { SourceResult.Ok(it) }
+            ?: SourceResult.Failed(FailureKind.NETWORK)
+    }
+
+    override suspend fun release(key: String): SourceResult<TorrentRelease> {
+        val cached = releaseCache.get(id, key)
+        if (cached != null) return SourceResult.Ok(cached)
+        val hash = key.lowercase().takeIf { HASH_REGEX.matches(it) } ?: return SourceResult.Failed(FailureKind.PARSE)
+        val rel = TorrentRelease(TorrentLink.magnet(hash, null, PirateBayParser.TRACKERS))
+        releaseCache.put(id, hash, rel)
+        return SourceResult.Ok(rel)
+    }
+
+    suspend fun importMagnetOrHash(rawInput: String): SourceBookDetails? {
+        val trimmed = rawInput.trim()
+        val link = when {
+            trimmed.startsWith("magnet:?", ignoreCase = true) -> {
+                val parsed = TorrentLink.Magnet(trimmed)
+                val hash = parsed.hash ?: return null
+                // Append fallback public trackers if magnet only had a bare hash or few trackers
+                val existingTrackers = Regex("""[?&]tr=([^&]+)""")
+                    .findAll(trimmed)
+                    .mapNotNull { runCatching { java.net.URLDecoder.decode(it.groupValues[1], "UTF-8") }.getOrNull() }
+                    .toList()
+                val trackers = (existingTrackers + PirateBayParser.TRACKERS).distinct()
+                val dn = Regex("""[?&]dn=([^&]+)""")
+                    .find(trimmed)?.groupValues?.get(1)
+                    ?.let { runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrNull() }
+                TorrentLink.magnet(hash, dn, trackers)
+            }
+            HASH_REGEX.matches(trimmed) -> TorrentLink.magnet(trimmed.lowercase(), null, PirateBayParser.TRACKERS)
+            else -> return null
+        }
+        val hash = link.hash ?: return null
+        val release = TorrentRelease(link)
+        releaseCache.put(id, hash, release)
+        return detailsFromRelease(hash, release)
+    }
+
+    private suspend fun detailsFromRelease(hash: String, release: TorrentRelease): SourceBookDetails? {
+        val info = runCatching { engine.metadata(release.link) { null } }.getOrNull() ?: return null
+        val files = info.files()
+        val totalBytes = (0 until info.numFiles())
+            .filter { TorrentFiles.isAudio(files.fileName(it)) }
+            .sumOf { files.fileSize(it) }
+        val durationSec = (totalBytes * 8L / (64L * 1000L)).takeIf { it > 0 }
+        val parsed = TorrentTitle.parse(info.name().orEmpty().ifBlank { "Audiobook $hash" })
+        return SourceBookDetails(
+            book = SourceBook(
+                ref = SourceBookRef(id, hash),
+                title = parsed.title.ifBlank { "Audiobook" },
+                authors = parsed.authors,
+                narrators = emptyList(),
+                coverUrl = null,
+                durationSec = durationSec,
+                year = parsed.year,
+            ),
+            description = null,
+            chapterDurationsSec = emptyList(),
+        )
+    }
+
+    companion object {
+        private val HASH_REGEX = Regex("""^[0-9a-fA-F]{40}$""")
+
+        fun looksLikeMagnetOrHash(input: String): Boolean {
+            val s = input.trim()
+            return (s.startsWith("magnet:?", ignoreCase = true) && TorrentLink.Magnet(s).hash != null) ||
+                HASH_REGEX.matches(s)
+        }
     }
 }
 

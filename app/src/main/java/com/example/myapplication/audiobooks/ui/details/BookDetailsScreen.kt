@@ -36,9 +36,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -87,6 +91,8 @@ import com.example.myapplication.utils.Haptic
 import com.example.myapplication.audiobooks.data.LOCAL_SOURCE_ID
 import com.example.myapplication.audiobooks.domain.source.SourceBook
 import com.example.myapplication.audiobooks.domain.source.SourceBookDetails
+import com.example.myapplication.audiobooks.playback.BookDownloadState
+import com.example.myapplication.audiobooks.playback.DownloadStatus
 import com.example.myapplication.network.AppLanguage
 import com.example.myapplication.ui.details.ActionButton
 import com.example.myapplication.ui.details.DetailFact
@@ -138,6 +144,7 @@ fun BookDetailsScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val favorite by viewModel.favorite.collectAsStateWithLifecycle()
+    val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
     // Иконка текущей главы играет, только когда в плеере идёт именно эта озвучка.
     val playerState: AudiobookPlayerState = koinInject()
     val playing = playerState.book?.let { it.isPlaying && it.narrationId != null && it.narrationId == state.opened?.narrationId } == true
@@ -182,10 +189,15 @@ fun BookDetailsScreen(
                         cover = shownCover,
                         state = state,
                         favorite = favorite,
+                        downloadState = downloadState,
                         strings = strings,
                         isDark = isDark,
                         background = background,
                         onListen = { viewModel.listen() },
+                        onStartDownload = viewModel::startDownload,
+                        onPauseDownload = viewModel::pauseDownload,
+                        onResumeDownload = viewModel::resumeDownload,
+                        onDeleteDownload = viewModel::deleteDownload,
                         onChapters = { scope.launch { pager.animateScrollToPage(1, animationSpec = MotionTokens.sheetPresent()) } },
                         onFavorite = viewModel::toggleFavorite,
                         onNarration = viewModel::selectNarration,
@@ -315,10 +327,15 @@ private fun InfoPage(
     cover: String?,
     state: BookDetailsState,
     favorite: Boolean,
+    downloadState: BookDownloadState,
     strings: BookDetailsStrings,
     isDark: Boolean,
     background: Brush,
     onListen: () -> Unit,
+    onStartDownload: () -> Unit,
+    onPauseDownload: () -> Unit,
+    onResumeDownload: () -> Unit,
+    onDeleteDownload: () -> Unit,
     onChapters: () -> Unit,
     onFavorite: () -> Unit,
     onNarration: (SourceBook) -> Unit,
@@ -405,6 +422,19 @@ private fun InfoPage(
                 when {
                     state.launching -> StatusLine(strings.loading, spinner = true)
                     state.launchFailed -> StatusLine(strings.launchFailed)
+                }
+                if (details != null && state.source != LOCAL_SOURCE_ID) {
+                    Spacer(Modifier.height(14.dp))
+                    SequentialDownloadCard(
+                        dl = downloadState,
+                        isDark = isDark,
+                        onBg = onBg,
+                        muted = muted,
+                        onStart = onStartDownload,
+                        onPause = onPauseDownload,
+                        onResume = onResumeDownload,
+                        onDelete = onDeleteDownload,
+                    )
                 }
                 // Прогресс этой озвучки, если её уже слушали.
                 val total = details?.chapterDurationsSec?.takeIf { d -> d.all { it != null } }?.sumOf { it!! }?.times(1000)
@@ -711,3 +741,169 @@ private fun StatusLine(text: String, spinner: Boolean = false) {
         Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, fontFamily = SnProFamily, fontSize = 14.sp)
     }
 }
+
+@Composable
+private fun SequentialDownloadCard(
+    dl: BookDownloadState,
+    isDark: Boolean,
+    onBg: Color,
+    muted: Color,
+    onStart: () -> Unit,
+    onPause: () -> Unit,
+    onResume: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val bg = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.04f)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(bg)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        when (dl.status) {
+            DownloadStatus.IDLE, DownloadStatus.FAILED -> {
+                Text(
+                    text = "Sequential Download",
+                    color = onBg,
+                    fontFamily = SnProFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp,
+                )
+                Text(
+                    text = dl.error?.let { "Last attempt failed: $it" }
+                        ?: "Downloads sequentially to your phone so you can tap Listen immediately.",
+                    color = muted,
+                    fontFamily = SnProFamily,
+                    fontSize = 12.sp,
+                )
+                Button(
+                    onClick = onStart,
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandOrange),
+                    shape = CircleShape,
+                ) {
+                    Text(
+                        text = if (dl.status == DownloadStatus.FAILED) "Retry Download" else "Download to Phone",
+                        color = Color.White,
+                        fontFamily = SnProFamily,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+            DownloadStatus.CONNECTING -> {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    CircularProgressIndicator(color = BrandOrange, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = "Connecting to peers…",
+                        color = onBg,
+                        fontFamily = SnProFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 14.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedButton(onClick = onDelete, shape = CircleShape) {
+                        Text("Cancel", fontFamily = SnProFamily, fontSize = 13.sp)
+                    }
+                }
+            }
+            DownloadStatus.DOWNLOADING -> {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Downloading ${(dl.progress * 100).toInt()}%",
+                        color = onBg,
+                        fontFamily = SnProFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (dl.streamReady) {
+                        Box(
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .background(Color(0xFF2E7D32).copy(alpha = 0.18f))
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                        ) {
+                            Text(
+                                text = "Ready to stream",
+                                color = if (isDark) Color(0xFF81C784) else Color(0xFF1B5E20),
+                                fontFamily = SnProFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.sp,
+                            )
+                        }
+                    }
+                }
+                LinearProgressIndicator(
+                    progress = { dl.progress.coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
+                    color = BrandOrange,
+                    trackColor = onBg.copy(alpha = 0.12f),
+                )
+                val sizeLine = buildString {
+                    append(formatDlMb(dl.downloadedBytes))
+                    if (dl.totalBytes > 0L) append(" / ").append(formatDlMb(dl.totalBytes))
+                    if (dl.speedBytesPerSec > 0L) append(" · ").append(formatDlSpeed(dl.speedBytesPerSec))
+                    if (dl.peers > 0) append(" · ${dl.peers} peers")
+                }
+                Text(sizeLine, color = muted, fontFamily = SnProFamily, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onPause, shape = CircleShape) {
+                        Text("Pause", fontFamily = SnProFamily, fontSize = 13.sp)
+                    }
+                    OutlinedButton(onClick = onDelete, shape = CircleShape) {
+                        Text("Delete", fontFamily = SnProFamily, fontSize = 13.sp)
+                    }
+                }
+            }
+            DownloadStatus.PAUSED -> {
+                Text(
+                    text = "Paused · ${(dl.progress * 100).toInt()}% (${formatDlMb(dl.downloadedBytes)})",
+                    color = onBg,
+                    fontFamily = SnProFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                )
+                LinearProgressIndicator(
+                    progress = { dl.progress.coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
+                    color = BrandOrange.copy(alpha = 0.6f),
+                    trackColor = onBg.copy(alpha = 0.12f),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = onResume,
+                        colors = ButtonDefaults.buttonColors(containerColor = BrandOrange),
+                        shape = CircleShape,
+                    ) {
+                        Text("Resume", color = Color.White, fontFamily = SnProFamily, fontSize = 13.sp)
+                    }
+                    OutlinedButton(onClick = onDelete, shape = CircleShape) {
+                        Text("Delete", fontFamily = SnProFamily, fontSize = 13.sp)
+                    }
+                }
+            }
+            DownloadStatus.COMPLETED -> {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (dl.totalBytes > 0L) "Downloaded · ${formatDlMb(dl.totalBytes)}" else "Downloaded · Available offline",
+                        color = onBg,
+                        fontFamily = SnProFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedButton(onClick = onDelete, shape = CircleShape) {
+                        Text("Delete", fontFamily = SnProFamily, fontSize = 13.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun formatDlMb(bytes: Long): String = "%.1f MB".format(bytes / (1024.0 * 1024.0))
+
+private fun formatDlSpeed(bytesPerSec: Long): String =
+    if (bytesPerSec >= 1024 * 1024) "%.1f MB/s".format(bytesPerSec / (1024.0 * 1024.0))
+    else "${(bytesPerSec / 1024L).coerceAtLeast(1L)} KB/s"

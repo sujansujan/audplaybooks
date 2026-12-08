@@ -41,44 +41,6 @@ data class AudiobookStrings(
     val moveMiniBottomRight: String,
 )
 
-private val russianAudiobookStrings = AudiobookStrings(
-    books = "Книги",
-    emptyLibrary = "Раздел ещё не наполнен",
-    continueListening = "Продолжить слушать",
-    shelves = "Полки",
-    myLibrary = "Моя библиотека",
-    chooseFolder = "Выбрать папку",
-    folderTooGeneral = "Выберите отдельную папку с аудиокнигами, а не корень хранилища.",
-    folderAccessLost = "Доступ к папке потерян. Выберите её снова.",
-    play = "Слушать",
-    playbackStarted = "Воспроизведение запущено",
-    collapse = "Свернуть",
-    playbackSpeed = "Скорость",
-    chapterProgress = "Прогресс главы",
-    bookProgress = "книги",
-    pause = "Пауза",
-    chapters = "Главы",
-    narrator = "Чтец",
-    duration = "Длительность",
-    rewind = "Назад",
-    forward = "Вперёд",
-    sleepTimer = "Таймер сна",
-    sleepTimerShort = "Таймер",
-    cancelTimer = "Отменить таймер",
-    minutesUnit = "мин",
-    customMinutes = "Своё время (1–240 мин)",
-    startTimer = "Запустить",
-    skipSilence = "Пропуск тишины",
-    offline = "Без сети",
-    sourceUnavailable = "Источник недоступен",
-    restrictedByRightsHolder = "Недоступно по просьбе правообладателя",
-    chooseNarration = "Выбрать озвучку",
-    moveMiniTopLeft = "Переместить плеер в левый верхний угол",
-    moveMiniTopRight = "Переместить плеер в правый верхний угол",
-    moveMiniBottomLeft = "Переместить плеер в левый нижний угол",
-    moveMiniBottomRight = "Переместить плеер в правый нижний угол",
-)
-
 private val englishAudiobookStrings = AudiobookStrings(
     books = "Books",
     emptyLibrary = "Nothing here yet",
@@ -117,7 +79,4 @@ private val englishAudiobookStrings = AudiobookStrings(
     moveMiniBottomRight = "Move player to bottom right",
 )
 
-fun getAudiobookStrings(language: AppLanguage): AudiobookStrings = when (language) {
-    AppLanguage.RU -> russianAudiobookStrings
-    AppLanguage.EN -> englishAudiobookStrings
-}
+fun getAudiobookStrings(language: AppLanguage): AudiobookStrings = englishAudiobookStrings

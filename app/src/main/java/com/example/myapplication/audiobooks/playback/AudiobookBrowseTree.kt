@@ -73,13 +73,13 @@ class AudiobookBrowseTree(
         return MediaSession.MediaItemsWithStartPosition(queue, index, offset)
     }
 
-    private fun continueFolder() = folder(CONTINUE_ID, if (ru()) "Продолжить" else "Continue listening")
+    private fun continueFolder() = folder(CONTINUE_ID, "Continue listening")
 
-    private fun libraryFolder() = folder(LIBRARY_ID, if (ru()) "Библиотека" else "Library")
+    private fun libraryFolder() = folder(LIBRARY_ID, "Library")
 
     private fun continueItem(c: ContinueItem): MediaItem {
         val percent = c.totalMs?.takeIf { it > 0 }?.let { (c.globalMs.toDouble() / it).coerceIn(0.0, 1.0) }
-        val chapter = if (ru()) "Глава ${c.chapterIndex + 1}" else "Chapter ${c.chapterIndex + 1}"
+        val chapter = "Chapter ${c.chapterIndex + 1}"
         val subtitle = percent?.let { "$chapter · ${(it * 100).toInt()}%" } ?: chapter
         return bookItem(c.narrationId, c.title, c.authors, c.narrators, c.coverUrl, subtitle, percent)
     }

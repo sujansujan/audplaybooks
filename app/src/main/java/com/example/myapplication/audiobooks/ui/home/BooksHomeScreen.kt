@@ -134,12 +134,10 @@ fun BooksHomeScreen(
     val importProblem by vm.importProblem.collectAsStateWithLifecycle()
     LaunchedEffect(importProblem) {
         val problem = importProblem ?: return@LaunchedEffect
-        val ru = java.util.Locale.getDefault().language == "ru"
         MiniNotif.show(
             context,
             when {
-                problem.failed == 0 -> if (ru) "Папку не удалось прочитать" else "Could not read the folder"
-                ru -> "Добавлено книг: ${problem.added}, не удалось: ${problem.failed}. Выберите папку ещё раз, чтобы повторить."
+                problem.failed == 0 -> "Could not read the folder"
                 else -> "Books added: ${problem.added}, failed: ${problem.failed}. Pick the folder again to retry."
             },
         )
@@ -165,24 +163,13 @@ fun BooksHomeScreen(
         vm.consumeLaunch()
     }
 
-    // Все полки на месте с первого кадра: пока выдачи нет, карточка — скелет с пустым веером,
-    // а не пустой экран, который «появляется» через несколько секунд.
-    // С первой своей книгой дом — это библиотека: полка на автора. До того — витрина источников.
-    val ownLibrary = library?.takeIf { books -> books.any { it.own } }
+    // Home always displays the user's own cached library (listened to, favorited, or added) — never fetches remote showcase/shelves.
+    val ownLibrary = library.orEmpty()
     val libraryByKey = remember(ownLibrary) {
-        ownLibrary.orEmpty().mapNotNull { b -> b.variantId?.let { it.value to b } }.toMap()
+        ownLibrary.mapNotNull { b -> b.variantId?.let { it.value to b } }.toMap()
     }
-    val shelves = remember(content, strings, ownLibrary) {
-        if (ownLibrary != null) return@remember authorShelves(ownLibrary, strings)
-        buildList {
-            val showcase = content[BooksCatalog.SHOWCASE_KEY]
-            add(OpenShelf(BooksCatalog.SHOWCASE_KEY, strings.showcaseTitle, strings.showcaseSubtitle,
-                showcase?.books.orEmpty(), showcase?.fetchedAt))
-            vm.shelves.forEach { s ->
-                val cached = content[s.key]
-                add(OpenShelf(s.key, s.title, s.subtitle, cached?.books.orEmpty(), cached?.fetchedAt))
-            }
-        }
+    val shelves = remember(ownLibrary, strings) {
+        authorShelves(ownLibrary, strings)
     }
 
     // Вернулись со страницы книги — полка снова открыта, сразу, без полёта обложек.
@@ -214,6 +201,7 @@ fun BooksHomeScreen(
             .background(background)
             .onPlaced { morph.root = it },
     ) {
+        val emptyLibrary = library != null && ownLibrary.isEmpty() && continueItems.isEmpty()
         HomeList(
             strings = strings,
             isDark = isDark,
@@ -221,6 +209,7 @@ fun BooksHomeScreen(
             continueItems = continueItems,
             weekMs = weekMs,
             shelves = shelves,
+            emptyLibrary = emptyLibrary,
             morph = morph,
             onResume = vm::resume,
             failed = failed,
@@ -231,7 +220,7 @@ fun BooksHomeScreen(
             },
             onAddFolder = { runCatching { folderPicker.launch(null) } },
             importing = importing > 0,
-            ru = language == AppLanguage.RU,
+            ru = false,
             onOpenSearch = onOpenSearch,
             onOpenSettings = onOpenSettings,
         )
@@ -287,6 +276,7 @@ private fun HomeList(
     continueItems: List<ContinueItem>,
     weekMs: Long,
     shelves: List<OpenShelf>,
+    emptyLibrary: Boolean,
     morph: ShelfMorph,
     failed: Set<String>,
     onRetry: (String) -> Unit,
@@ -326,7 +316,7 @@ private fun HomeList(
                     if (onOpenSearch != null) {
                         RoundVectorButton(
                             icon = Icons.Rounded.Search,
-                            description = if (ru) "Поиск" else "Search",
+                            description = "Search",
                             isDark = isDark,
                             onClick = onOpenSearch,
                         )
@@ -340,7 +330,7 @@ private fun HomeList(
                     if (onOpenSettings != null) {
                         RoundVectorButton(
                             icon = Icons.Rounded.Settings,
-                            description = if (ru) "Настройки" else "Settings",
+                            description = "Settings",
                             isDark = isDark,
                             onClick = onOpenSettings,
                         )
@@ -402,6 +392,55 @@ private fun HomeList(
                 onFaces = { index, faces -> morph.faceLayers["${shelf.key}#$index"] = faces },
                 modifier = cardClick,
             )
+        }
+        if (emptyLibrary) {
+            item(key = "empty-library") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(IosDesign.groupRowBackground(isDark))
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        text = "Your library is empty",
+                        color = ink,
+                        fontFamily = SnProFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 20.sp,
+                    )
+                    Text(
+                        text = "Search English audiobooks, paste a magnet link or info-hash, or import a local folder. Books you add or listen to stay cached here.",
+                        color = ink.copy(alpha = 0.68f),
+                        fontFamily = SnProFamily,
+                        fontSize = 14.sp,
+                        lineHeight = 20.sp,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        if (onOpenSearch != null) {
+                            OrangeButton(text = "Search Audiobooks", onClick = onOpenSearch)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .height(40.dp)
+                                .clip(CircleShape)
+                                .background(ink.copy(alpha = 0.08f))
+                                .clickable(onClick = onAddFolder)
+                                .padding(horizontal = 18.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "Import Folder",
+                                color = ink,
+                                fontFamily = SnProFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 14.sp,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

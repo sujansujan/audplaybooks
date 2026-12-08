@@ -44,8 +44,7 @@ class CatalogDetailsTest {
 
     @Test
     fun unknownGenreKeysAreNotShown() {
-        // Сервер новее приложения: незнакомый ключ молча пропускается, известные остаются по порядку.
-        assertEquals(listOf("Фантастика", "Приключения"), parse(full)!!.genreLabels(english = false))
+        assertEquals(listOf("Science fiction", "Adventure"), parse(full)!!.genreLabels(english = false))
         assertEquals(listOf("Science fiction", "Adventure"), parse(full)!!.genreLabels(english = true))
     }
 

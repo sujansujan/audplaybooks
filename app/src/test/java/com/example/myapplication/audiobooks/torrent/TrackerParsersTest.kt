@@ -87,4 +87,12 @@ class TrackerParsersTest {
         val hits = PirateBayParser.parseSearch(json, source)
         assertEquals(listOf("101"), hits.map { it.ref.key })
     }
+
+    @Test
+    fun `magnet and bare hash detector accepts valid inputs only`() {
+        assertTrue(MagnetTorrentSource.looksLikeMagnetOrHash("ad5fae5ffda056f9f45131045d140326bbafc4dc"))
+        assertTrue(MagnetTorrentSource.looksLikeMagnetOrHash("magnet:?xt=urn:btih:ad5fae5ffda056f9f45131045d140326bbafc4dc&dn=Dune"))
+        assertFalse(MagnetTorrentSource.looksLikeMagnetOrHash("Dune Frank Herbert"))
+        assertFalse(MagnetTorrentSource.looksLikeMagnetOrHash("magnet:?dn=Dune"))
+    }
 }

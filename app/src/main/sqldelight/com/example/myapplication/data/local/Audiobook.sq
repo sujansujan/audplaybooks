@@ -121,7 +121,9 @@ LEFT JOIN audiobook_variant v ON v.variant_id = (
     ORDER BY v2.user_pinned DESC, (v2.availability = 'AVAILABLE') DESC
     LIMIT 1
 )
-WHERE w.in_library = 1 OR w.is_favorite = 1
+WHERE w.in_library = 1
+   OR w.is_favorite = 1
+   OR EXISTS (SELECT 1 FROM audiobook_progress p WHERE p.work_id = w.work_id)
 ORDER BY w.updated_at DESC;
 
 setWorkFavorite:

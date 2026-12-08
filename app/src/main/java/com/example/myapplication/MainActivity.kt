@@ -184,7 +184,7 @@ class MainActivity : FragmentActivity() {
                                 )
                             }
 
-                            AudiobookPlayerHost()
+                            AudiobookPlayerHost(language = language)
 
                             if (settingsVisible.currentState || settingsVisible.targetState) {
                                 AudiobookSettingsSheet(

@@ -31,6 +31,21 @@ import org.libtorrent4j.swig.settings_pack
  * Отдача ограничена: протокол требует делиться, но трафик пользователя не должен уходить на чужие
  * загрузки.
  */
+data class TorrentDownloadSnapshot(
+    val hash: String,
+    val downloadedBytes: Long,
+    val totalBytes: Long,
+    val progress: Float,
+    val downloadRateBytesPerSec: Int,
+    val numPeers: Int,
+    val isFinished: Boolean,
+    val isPaused: Boolean,
+    val streamReady: Boolean,
+)
+
+/**
+ * Sequential BitTorrent audiobook engine powered by libtorrent4j.
+ */
 class TorrentEngine(
     private val root: File,
     private val isWifi: () -> Boolean = { true },
@@ -39,7 +54,15 @@ class TorrentEngine(
         this(File(context.filesDir, "audiobooks/torrents"), isWifi)
 
     private val metaDir = File(root, ".meta").apply { mkdirs() }
+    private val pinnedFile = File(root, ".pinned")
     private val infos = ConcurrentHashMap<String, TorrentInfo>()
+    private val pinnedHashes: MutableSet<String> = ConcurrentHashMap.newKeySet<String>().apply {
+        if (pinnedFile.isFile) {
+            runCatching { pinnedFile.readLines().map { it.trim().lowercase() }.filter { it.isNotEmpty() } }
+                .getOrNull()?.let(::addAll)
+        }
+    }
+    private val pausedHashes = ConcurrentHashMap.newKeySet<String>()
     private val windowStates = ConcurrentHashMap<String, TorrentCacheWindow.State>()
     private val windowAudioIndices = ConcurrentHashMap<String, Set<Int>>()
     private val windowLastPiece = ConcurrentHashMap<String, Int>()
@@ -159,8 +182,8 @@ class TorrentEngine(
 
         val activePiece = if (currentPiece in 0 until numPieces) currentPiece else orderedPieces.first()
         val prevState = windowStates[hex]
-        val wifi = isWifi()
-        if (prevState != null && prevState.isWifi == wifi && windowLastPiece[hex] == activePiece) {
+        val fullBookMode = isWifi() || (hex in pinnedHashes)
+        if (prevState != null && prevState.isWifi == fullBookMode && windowLastPiece[hex] == activePiece) {
             return
         }
         windowLastPiece[hex] = activePiece
@@ -169,7 +192,7 @@ class TorrentEngine(
             orderedAudioPieces = orderedPieces,
             pieceLength = pieceLength,
             currentPiece = activePiece,
-            isWifi = wifi,
+            isWifi = fullBookMode,
             previousState = prevState,
             tailPieces = tailPieces,
             alreadyDownloaded = { p -> handle.havePiece(p) },
@@ -225,7 +248,8 @@ class TorrentEngine(
         val active = activeHash?.lowercase()
         for (dir in dirs.sortedBy { it.lastModified() }) {
             if (total <= maxBytes) break
-            if (dir.name.lowercase() == active) continue
+            val dirHex = dir.name.lowercase()
+            if (dirHex == active || dirHex in pinnedHashes) continue
             runCatching {
                 val hash = Sha1Hash.parseHex(dir.name)
                 session.find(hash)?.takeIf { it.isValid }?.let { session.remove(it) }
@@ -254,9 +278,128 @@ class TorrentEngine(
         }
         metaDir.listFiles()?.forEach { it.delete() }
         infos.clear()
+        pinnedHashes.clear()
+        pausedHashes.clear()
+        savePinned()
         windowStates.clear()
         windowAudioIndices.clear()
         windowLastPiece.clear()
+    }
+
+    @Synchronized
+    fun startSequentialDownload(info: TorrentInfo, audio: Set<Int>): TorrentHandle {
+        val hex = info.infoHash().toHex().lowercase()
+        pinnedHashes.add(hex)
+        pausedHashes.remove(hex)
+        savePinned()
+        val handle = ensure(info, audio)
+        handle.resume()
+        windowStates.remove(hex)
+        updateStreamingWindow(handle, currentPiece = -1, audioFiles = audio)
+        return handle
+    }
+
+    @Synchronized
+    fun pauseTorrent(hash: String) {
+        val hex = hash.lowercase()
+        pausedHashes.add(hex)
+        runCatching {
+            session.find(Sha1Hash.parseHex(hex))?.takeIf { it.isValid }?.pause()
+        }
+    }
+
+    @Synchronized
+    fun resumeTorrent(hash: String) {
+        val hex = hash.lowercase()
+        pausedHashes.remove(hex)
+        val info = cached(hex) ?: return
+        val audio = windowAudioIndices[hex]
+            ?: (0 until info.numFiles()).filter { TorrentFiles.isAudio(info.files().fileName(it)) }.toSet()
+        val handle = ensure(info, audio)
+        handle.resume()
+        windowStates.remove(hex)
+        updateStreamingWindow(handle, currentPiece = windowLastPiece[hex] ?: -1, audioFiles = audio)
+    }
+
+    @Synchronized
+    fun deleteTorrent(hash: String) {
+        val hex = hash.lowercase()
+        pinnedHashes.remove(hex)
+        pausedHashes.remove(hex)
+        savePinned()
+        runCatching {
+            session.find(Sha1Hash.parseHex(hex))?.takeIf { it.isValid }?.let { session.remove(it) }
+        }
+        File(root, hex).deleteRecursively()
+        File(metaDir, "$hex.torrent").delete()
+        infos.remove(hex)
+        windowStates.remove(hex)
+        windowAudioIndices.remove(hex)
+        windowLastPiece.remove(hex)
+    }
+
+    fun snapshot(hash: String): TorrentDownloadSnapshot? {
+        val hex = hash.lowercase()
+        val parsed = runCatching { Sha1Hash.parseHex(hex) }.getOrNull() ?: return null
+        val handle = session.find(parsed)?.takeIf { it.isValid }
+        if (handle != null) {
+            val status = handle.status()
+            val totalWanted = status.totalWanted().coerceAtLeast(0L)
+            val done = status.totalWantedDone().coerceIn(0L, totalWanted.coerceAtLeast(Long.MAX_VALUE))
+            val info = runCatching { handle.torrentFile() }.getOrNull()
+            val firstPieceReady = info?.let { ti ->
+                val files = ti.files()
+                val pl = ti.pieceLength()
+                val audioFirst = (0 until ti.numFiles())
+                    .filter { TorrentFiles.isAudio(files.fileName(it)) }
+                    .minWithOrNull { a, b -> NaturalAudioOrder.compare(files.filePath(a), files.filePath(b)) }
+                if (audioFirst != null && pl > 0) {
+                    val p = (files.fileOffset(audioFirst) / pl).toInt().coerceIn(0, ti.numPieces() - 1)
+                    handle.havePiece(p)
+                } else false
+            } ?: false
+            val finished = status.isFinished || (totalWanted > 0L && done >= totalWanted)
+            val progress = if (totalWanted > 0L) (done.toFloat() / totalWanted.toFloat()).coerceIn(0f, 1f) else status.progress()
+            return TorrentDownloadSnapshot(
+                hash = hex,
+                downloadedBytes = done,
+                totalBytes = totalWanted,
+                progress = progress,
+                downloadRateBytesPerSec = status.downloadRate(),
+                numPeers = status.numPeers(),
+                isFinished = finished,
+                isPaused = hex in pausedHashes,
+                streamReady = finished || firstPieceReady || done >= STREAM_READY_BYTES,
+            )
+        }
+        val info = cached(hex) ?: return null
+        val files = info.files()
+        val totalAudio = (0 until info.numFiles())
+            .filter { TorrentFiles.isAudio(files.fileName(it)) }
+            .sumOf { files.fileSize(it) }
+        val dir = File(root, hex)
+        if (!dir.isDirectory) return null
+        val onDisk = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }.coerceAtMost(totalAudio)
+        if (onDisk <= 0L && hex !in pinnedHashes) return null
+        val finished = totalAudio > 0L && onDisk >= totalAudio
+        return TorrentDownloadSnapshot(
+            hash = hex,
+            downloadedBytes = onDisk,
+            totalBytes = totalAudio,
+            progress = if (totalAudio > 0L) (onDisk.toFloat() / totalAudio.toFloat()).coerceIn(0f, 1f) else 0f,
+            downloadRateBytesPerSec = 0,
+            numPeers = 0,
+            isFinished = finished,
+            isPaused = !finished,
+            streamReady = finished || onDisk >= STREAM_READY_BYTES,
+        )
+    }
+
+    private fun savePinned() {
+        runCatching {
+            root.mkdirs()
+            pinnedFile.writeText(pinnedHashes.sorted().joinToString("\n"))
+        }
     }
 
     /** Файл [index] сейчас слушают: он важнее остальных. */
@@ -277,6 +420,7 @@ class TorrentEngine(
         private const val MAGNET_TIMEOUT_SEC = 45
         private const val REQUEST_TIMEOUT_SEC = 10
         private const val DEFAULT_QUOTA_BYTES = 2L * 1024 * 1024 * 1024
+        private const val STREAM_READY_BYTES = 2L * 1024 * 1024
 
         /**
          * Есть ли libtorrent под этот телефон. В APK движок только для arm64-v8a (и x86_64 в debug

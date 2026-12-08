@@ -98,7 +98,7 @@ internal fun BoxScope.DetailsOverflowMenu(
             expanded = !expanded
         },
         icon = Icons.Rounded.MoreHoriz,
-        contentDescription = if (ru) "Ещё" else "More",
+        contentDescription = "More",
         modifier = Modifier
             .align(Alignment.TopEnd)
             .statusBarsPadding()

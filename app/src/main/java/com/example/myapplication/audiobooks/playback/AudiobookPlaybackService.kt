@@ -63,6 +63,9 @@ class AudiobookPlaybackService : MediaLibraryService() {
     private val streamCache: AudiobookStreamCache by inject()
     private val torrents: com.example.myapplication.audiobooks.torrent.TorrentEngine by inject()
     private val audiobookshelf: AudiobookshelfSource by inject()
+    private val streamPrefetcher by lazy {
+        AudiobookStreamPrefetcher(this, manifestResolver, okHttpClient, streamCache)
+    }
     /** Каталог для Android Auto: «Продолжить» и «Библиотека», запуск книги по идентификатору. */
     private val browseTree by lazy {
         AudiobookBrowseTree(repository, chain) { Locale.getDefault().language == "ru" }
@@ -113,6 +116,14 @@ class AudiobookPlaybackService : MediaLibraryService() {
             if (player.isPlaying) handler.postDelayed(this, CHAPTER_UPDATE_INTERVAL_MS)
         }
     }
+    private val refreshPrefetch = object : Runnable {
+        override fun run() {
+            triggerBackgroundCaching()
+            if (::player.isInitialized && player.currentMediaItem != null) {
+                handler.postDelayed(this, PREFETCH_TICK_MS)
+            }
+        }
+    }
     private val stallDetector = PlaybackStallDetector()
     private val feedWatchdog = AudioFeedWatchdog()
     private var stallTickScheduled = false
@@ -158,7 +169,10 @@ class AudiobookPlaybackService : MediaLibraryService() {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             sleepTimer.onPlaybackChanged()
             handler.removeCallbacks(updateChapter)
-            if (isPlaying) handler.post(updateChapter)
+            if (isPlaying) {
+                handler.post(updateChapter)
+                schedulePrefetchRefresh()
+            }
         }
 
         override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
@@ -181,6 +195,7 @@ class AudiobookPlaybackService : MediaLibraryService() {
             if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) ||
                 events.contains(Player.EVENT_POSITION_DISCONTINUITY)) {
                 refreshChapterMetadata()
+                schedulePrefetchRefresh()
             }
             if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
                 watchFavorite()
@@ -424,10 +439,39 @@ class AudiobookPlaybackService : MediaLibraryService() {
         player.seekTo(player.currentMediaItemIndex, (position - rewindMs.coerceAtMost(DEAD_OUTPUT_MAX_REWIND_MS)).coerceAtLeast(0L))
     }
 
+    private fun schedulePrefetchRefresh() {
+        handler.removeCallbacks(refreshPrefetch)
+        if (::player.isInitialized && player.currentMediaItem != null) {
+            handler.post(refreshPrefetch)
+        } else {
+            streamPrefetcher.stop()
+        }
+    }
+
+    private fun triggerBackgroundCaching() {
+        if (!::player.isInitialized) return
+        torrents.refreshActiveWindows()
+        val item = player.currentMediaItem
+        val ref = item?.localConfiguration?.uri?.toString()?.let(TrackUriCodec::decode)
+        if (ref == null) {
+            streamPrefetcher.stop()
+            return
+        }
+        streamPrefetcher.update(
+            variant = ref.variant,
+            currentTrackIndex = player.currentMediaItemIndex.coerceAtLeast(0),
+            trackCount = player.mediaItemCount.coerceAtLeast(0),
+            currentPositionMs = player.currentPosition.coerceAtLeast(0L),
+            currentDurationMs = player.duration.takeIf { it > 0L } ?: 0L,
+        )
+    }
+
     override fun onDestroy() {
         handler.removeCallbacks(stallTick)
         handler.removeCallbacks(savePosition)
         handler.removeCallbacks(updateChapter)
+        handler.removeCallbacks(refreshPrefetch)
+        streamPrefetcher.release()
         chapterLoadJob?.cancel()
         favoriteJob?.cancel()
         sleepTimer.cancel()
@@ -829,6 +873,7 @@ class AudiobookPlaybackService : MediaLibraryService() {
         const val DEAD_OUTPUT_MAX_REWIND_MS = 30_000L
         const val POSITION_SAVE_INTERVAL_MS = 5_000L
         const val CHAPTER_UPDATE_INTERVAL_MS = 1_000L
+        const val PREFETCH_TICK_MS = 10_000L
         const val PREFS = "audiobook_player_options"
         const val KEY_PAUSED_AT = "paused_at"
         /** Выключатель умной перемотки; читает и пишет меню плеера напрямую (тот же процесс). */

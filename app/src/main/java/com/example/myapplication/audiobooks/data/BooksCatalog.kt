@@ -1,6 +1,5 @@
 package com.example.myapplication.audiobooks.data
 
-import com.example.myapplication.audiobooks.data.remote.KnigavuheMetadata
 import com.example.myapplication.audiobooks.domain.source.AudiobookSearch
 import com.example.myapplication.audiobooks.domain.source.AudiobookSource
 import com.example.myapplication.audiobooks.domain.source.WorkMatch
@@ -22,8 +21,6 @@ import kotlinx.serialization.Serializable
 class BooksCatalog(
     private val sources: List<AudiobookSource>,
     private val store: JsonMapFileStore<CachedShelf>,
-    /** Каталог только для метаданных: обложка и чтец для книг, которых нет у звуковых источников. */
-    private val metadata: KnigavuheMetadata? = null,
     /** Поиск по всем сайтам сразу; null — по [sources] последовательно (тесты). */
     private val search: AudiobookSearch? = null,
     private val nowMs: () -> Long = System::currentTimeMillis,
@@ -69,12 +66,10 @@ class BooksCatalog(
         val voices = candidates.map { WorkMatch.words(it.narrators).sorted().joinToString(" ") }.filter { it.isNotEmpty() }
             .distinct().size.coerceAtLeast(if (candidates.isEmpty()) 0 else 1)
         val cover = best?.coverUrl ?: candidates.firstNotNullOfOrNull { it.coverUrl }
-        // Настоящая обложка нужна и книге без звука: берём её из каталога метаданных.
-        val meta = if (cover == null) metadata?.search(pick.title)?.firstOrNull { pick.matchesMeta(it) } else null
-        val book = best?.let { CachedBook.of(it, narrations = voices).copy(coverUrl = cover ?: meta?.coverUrl) }
+        val book = best?.let { CachedBook.of(it, narrations = voices).copy(coverUrl = cover) }
             ?: CachedBook(source = "", key = "", title = pick.title, authors = listOf(pick.author),
-                narrators = meta?.narrators.orEmpty(), coverUrl = meta?.coverUrl, durationSec = null, narrations = 0)
-        return book to (best != null || meta != null)
+                narrators = emptyList(), coverUrl = null, durationSec = null, narrations = 0)
+        return book to (best != null)
     }
 
     private suspend fun save(key: String, books: List<CachedBook>): CachedShelf {
@@ -87,27 +82,24 @@ class BooksCatalog(
     private data class Pick(val title: String, val author: String, val surname: String) {
         fun matches(book: SourceBook): Boolean = matches(book.title, book.authors)
 
-        fun matchesMeta(hit: KnigavuheMetadata.Hit): Boolean = matches(hit.title, hit.authors)
-
         private fun matches(bookTitle: String, authors: List<String>): Boolean =
             WorkMatch.titleKey(bookTitle) == WorkMatch.titleKey(title) &&
                 authors.any { surname in AudiobookRepository.normalize(it).split(' ') }
     }
 
     companion object {
-        // v3: витрина со всех сайтов — старая (только Aknigi24) пересобирается сразу.
-        const val SHOWCASE_KEY = "showcase_v3"
+        // English-only showcase key so old Russian showcase cache rebuilds cleanly.
+        const val SHOWCASE_KEY = "showcase_en_v1"
         private const val TTL_MS = 12 * 60 * 60 * 1000L
 
-        /** Семь книг пользователя (issues/39), трилогия Лю Цысиня — по порядку. */
         private val SHOWCASE = listOf(
-            Pick("Задача трёх тел", "Лю Цысинь", "цысинь"),
-            Pick("Тёмный лес", "Лю Цысинь", "цысинь"),
-            Pick("Вечная жизнь Смерти", "Лю Цысинь", "цысинь"),
-            Pick("Ложная слепота", "Питер Уоттс", "уоттс"),
-            Pick("Марсианин", "Энди Вейер", "вейер"),
-            Pick("Солярис", "Станислав Лем", "лем"),
-            Pick("Свидание с Рамой", "Артур Кларк", "кларк"),
+            Pick("Dune", "Frank Herbert", "herbert"),
+            Pick("Project Hail Mary", "Andy Weir", "weir"),
+            Pick("The Martian", "Andy Weir", "weir"),
+            Pick("The Three-Body Problem", "Cixin Liu", "liu"),
+            Pick("The Hobbit", "J.R.R. Tolkien", "tolkien"),
+            Pick("1984", "George Orwell", "orwell"),
+            Pick("Atomic Habits", "James Clear", "clear"),
         )
     }
 }

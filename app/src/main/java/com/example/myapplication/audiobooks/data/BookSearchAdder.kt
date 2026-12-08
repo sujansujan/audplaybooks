@@ -27,6 +27,25 @@ import kotlinx.serialization.Serializable
 /** Источник «каталог Vetro» в выдаче поиска: ключ книги — девятизначный id каталога. */
 val CATALOG_SOURCE = SourceId("vetro-catalog")
 
+enum class SearchScope(val label: String) {
+    ALL("All"),
+    AUDIOBOOKBAY("AudioBookBay"),
+    WEB("Web"),
+    ARCHIVE("Archive"),
+    TORRENTS("Torrents"),
+    SERVERS("My Servers"),
+    ;
+
+    fun matches(source: AudiobookSource): Boolean = when (this) {
+        ALL -> true
+        AUDIOBOOKBAY -> source.id.value == "audiobookbay"
+        WEB -> source.id.value == "realaudiobooks" || source.infrastructureGroup == "ipaudio"
+        ARCHIVE -> source.id.value == "archive_org"
+        TORRENTS -> source.infrastructureGroup == "bittorrent"
+        SERVERS -> source.id.value == "subsonic" || source.id.value == "audiobookshelf"
+    }
+}
+
 /** Каталожная книга, добавленная без озвучки: её ищут у источников позже, пока не найдут. */
 @Serializable
 data class PendingCatalogAudio(
@@ -67,10 +86,13 @@ class BookSearchAdder(
      * Одна строка на книгу: сперва каталожные (по смыслу запроса), затем озвучки, которых в каталоге нет.
      * Одна и та же озвучка лежит на нескольких сайтах — остаётся копия с лучшего (порядок = приоритет источников).
      */
-    suspend fun search(query: String): List<SourceBook> {
-        val cat = catalog ?: return searchAudio(query)
+    suspend fun search(query: String): List<SourceBook> = search(query, SearchScope.ALL)
+
+    suspend fun search(query: String, scope: SearchScope): List<SourceBook> {
+        val cat = if (scope == SearchScope.ALL) catalog else null
+        if (cat == null) return searchAudio(query, scope)
         return coroutineScope {
-            val audioJob = async { searchAudio(query) }
+            val audioJob = async { searchAudio(query, scope) }
             val books = runSuspendCatching { cat.search(query, CATALOG_LIMIT) }.getOrElse { if (it is CancellationException) throw it else emptyList() }
             // Каталог уверенно нашёл книги — сайты нужны лишь как подсказка «озвучка есть», ждём их недолго.
             val audio = if (books.size >= CONFIDENT) {
@@ -102,28 +124,34 @@ class BookSearchAdder(
         }
     }
 
-    private suspend fun searchAudio(query: String): List<SourceBook> {
-        // Сайты ищут по-своему: «Мы — Легион. Мы — Боб» с тире и точками у части из них не находится,
-        // поэтому запрос уходит и как есть, и очищенным от знаков.
+    private suspend fun searchAudio(query: String, scope: SearchScope): List<SourceBook> {
+        val filteredSources = if (scope == SearchScope.ALL) sources else sources.filter { scope.matches(it) }
+        if (filteredSources.isEmpty()) return emptyList()
+        val activeSearch = if (scope == SearchScope.ALL) search else AudiobookSearch(filteredSources)
         val plain = WorkMatch.normalize(query)
+        val hasCyrillic = BookNorm.hasCyrillic(query)
         val (found, englishQuery, englishFound) = coroutineScope {
-            val raw = async { search.searchAll(query, pages = PAGES) }
-            val cleaned = if (plain.isNotBlank() && plain != query.trim().lowercase()) async { search.searchAll(plain, pages = PAGES) } else null
-            // Английский вариант названия ищется параллельно: он не задерживает основную выдачу.
-            val english = async {
-                val alt = withTimeoutOrNull(ALTERNATIVE_TIMEOUT_MS) { alternatives?.english(query)?.firstOrNull() }
-                    ?: return@async null to emptyList<SourceBook>()
-                alt to search.searchAll(alt, pages = 1)
+            val raw = async { activeSearch.searchAll(query, pages = PAGES) }
+            val cleaned = if (plain.isNotBlank() && plain != query.trim().lowercase()) async { activeSearch.searchAll(plain, pages = PAGES) } else null
+            val english = if (hasCyrillic) {
+                async {
+                    val alt = withTimeoutOrNull(ALTERNATIVE_TIMEOUT_MS) { alternatives?.english(query)?.firstOrNull() }
+                        ?: return@async null to emptyList<SourceBook>()
+                    alt to activeSearch.searchAll(alt, pages = 1)
+                }
+            } else {
+                null
             }
-            val (altQuery, altFound) = english.await()
+            val (altQuery, altFound) = english?.await() ?: (null to emptyList())
             Triple(raw.await() + cleaned?.await().orEmpty(), altQuery, altFound)
         }
-        // Русская выдача — первой; английские сайты по оригинальному названию — следом, ранжируются
-        // по английскому запросу, иначе фильтр совпадений выбросил бы их все.
         val ranked = BookSearchRanking.rank(query, found) +
             if (englishQuery != null) BookSearchRanking.rank(englishQuery, englishFound) else emptyList()
         return ranked
-            .distinctBy { key(it.title) + "|" + WorkMatch.words(it.authors).sorted() + "|" + WorkMatch.words(it.narrators).sorted() }
+            .filterNot { BookNorm.hasCyrillic(it.title) }
+            .distinctBy {
+                it.ref.source.value + "|" + key(it.title) + "|" + WorkMatch.words(it.authors).sorted() + "|" + WorkMatch.words(it.narrators).sorted()
+            }
     }
 
     /** Названия произведений библиотеки — чтобы кнопка у уже добавленной книги стояла «✓». */

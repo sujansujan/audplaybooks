@@ -11,6 +11,7 @@ import com.example.myapplication.audiobooks.domain.source.SourceBookDetails
 import com.example.myapplication.audiobooks.domain.source.SourceBookRef
 import com.example.myapplication.audiobooks.domain.source.SourceId
 import com.example.myapplication.audiobooks.domain.source.SourceResult
+import com.example.myapplication.audiobooks.domain.source.SourceShelf
 import java.net.URLEncoder
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -47,104 +48,9 @@ data class TorrentTitle(val authors: List<String>, val title: String, val year: 
     }
 }
 
-// ---------- Rutor ----------
+private val CYRILLIC_REGEX = Regex("""\p{IsCyrillic}""")
 
-/**
- * Rutor: открытые magnet-ссылки, без регистрации. Поиск — раздел «Книги» (11) с отбором звука,
- * страница раздачи — «Автор / Исполнитель / Формат … kbps / Продолжительность».
- */
-class RutorSource(web: SourceHttp, engine: TorrentEngine) : TorrentAudiobookSource(web, engine) {
-    override val id = SourceId("rutor")
-    override val displayName = "Rutor"
-    override val languages = setOf(BookLanguage.RU)
-    override val infrastructureGroup = "bittorrent"
-
-    override suspend fun search(query: String, page: Int): SourceResult<List<SourceBook>> {
-        val q = URLEncoder.encode(query.trim(), "UTF-8").replace("+", "%20")
-        return web.get("$BASE/search/$page/11/100/0/$q").mapOk { RutorParser.parseSearch(it, id) }
-    }
-
-    override suspend fun details(ref: SourceBookRef): SourceResult<SourceBookDetails> =
-        topic(ref.key).mapOk { it.details }
-
-    override suspend fun release(key: String): SourceResult<TorrentRelease> = topic(key).parseOk { topic ->
-        topic.magnet?.let { SourceResult.Ok(TorrentRelease(TorrentLink.Magnet(it), topic.kbps, topic.details.book.durationSec)) }
-            ?: SourceResult.Failed(FailureKind.PARSE)
-    }
-
-    private suspend fun topic(key: String): SourceResult<RutorParser.Topic> =
-        web.get("$BASE/torrent/$key").parseOk { html ->
-            RutorParser.parseTopic(html, id, key)?.let { SourceResult.Ok(it) } ?: SourceResult.Failed(FailureKind.PARSE)
-        }
-
-    companion object {
-        const val BASE = "https://rutor.info"
-    }
-}
-
-internal object RutorParser {
-    data class Topic(val details: SourceBookDetails, val magnet: String?, val kbps: Int?)
-
-    fun parseSearch(html: String, source: SourceId): List<SourceBook> =
-        Jsoup.parse(html, RutorSource.BASE).select("tr.gai, tr.tum").mapNotNull { row ->
-            val link = row.selectFirst("a[href^=/torrent/]") ?: return@mapNotNull null
-            val raw = link.text().trim()
-            if (!TorrentTitle.isAudio(raw)) return@mapNotNull null
-            val key = Regex("""/torrent/(\d+)""").find(link.attr("href"))?.groupValues?.get(1) ?: return@mapNotNull null
-            val parsed = TorrentTitle.parse(raw)
-            SourceBook(
-                ref = SourceBookRef(source, key),
-                title = parsed.title.takeIf { it.isNotEmpty() } ?: return@mapNotNull null,
-                authors = parsed.authors,
-                narrators = emptyList(),
-                coverUrl = null,
-                durationSec = null,
-                year = parsed.year,
-            )
-        }
-
-    fun parseTopic(html: String, source: SourceId, key: String): Topic? {
-        val doc = Jsoup.parse(html, RutorSource.BASE)
-        val raw = doc.selectFirst("h1")?.text()?.trim() ?: return null
-        val cell = doc.selectFirst("#details td:eq(1)") ?: doc.selectFirst("#details") ?: return null
-        val fields = labeled(cell)
-        val parsed = TorrentTitle.parse(raw)
-        val authors = SiteText.names(fields["Автор"]).ifEmpty { parsed.authors }
-        val format = fields["Формат"] ?: fields["Аудио кодек"] ?: fields["Битрейт"]
-        val book = SourceBook(
-            ref = SourceBookRef(source, key),
-            title = fields["Название"] ?: parsed.title,
-            authors = authors,
-            narrators = SiteText.names(fields["Исполнитель"] ?: fields["Читает"] ?: fields["Исполнители"]),
-            coverUrl = cell.selectFirst("img[src]")?.absUrl("src")?.takeIf { it.isNotBlank() },
-            durationSec = SiteText.clockSec(fields["Продолжительность"] ?: fields["Время звучания"]),
-            genres = SiteText.names(fields["Жанр"]).filterNot { it.contains("аудиокниг", ignoreCase = true) },
-            year = fields["Год выпуска"]?.take(4)?.toIntOrNull() ?: parsed.year,
-        )
-        return Topic(
-            details = SourceBookDetails(
-                book = book,
-                description = fields["Описание"],
-                chapterDurationsSec = emptyList(),
-                authorShelfId = authors.firstOrNull()?.let { "author:$it" },
-            ),
-            magnet = doc.selectFirst("a[href^=magnet:]")?.attr("href"),
-            kbps = format?.let { Regex("""(\d{2,3})\s*kbps""", RegexOption.IGNORE_CASE).find(it)?.groupValues?.get(1)?.toIntOrNull() },
-        )
-    }
-
-    /** «<b>Метка</b>: значение<br>» → карта; описание может занимать несколько строк. */
-    private fun labeled(cell: Element): Map<String, String> {
-        val html = cell.html()
-        val result = linkedMapOf<String, String>()
-        Regex("""<b>([^<:]{2,40})</b>\s*:?\s*(.*?)(?=<b>[^<:]{2,40}</b>\s*:|$)""", RegexOption.DOT_MATCHES_ALL).findAll(html).forEach { m ->
-            val label = m.groupValues[1].trim().trimEnd(':')
-            val value = Jsoup.parse(m.groupValues[2]).text().trim().trimStart(':').trim()
-            if (value.isNotEmpty() && label !in result) result[label] = value
-        }
-        return result
-    }
-}
+internal fun containsCyrillic(text: String): Boolean = CYRILLIC_REGEX.containsMatchIn(text)
 
 // ---------- AudioBookBay ----------
 
@@ -154,9 +60,14 @@ internal object RutorParser {
  */
 class AudioBookBaySource(web: SourceHttp, engine: TorrentEngine) : TorrentAudiobookSource(web, engine) {
     override val id = SourceId("audiobookbay")
-    override val displayName = "AudioBook Bay"
+    override val displayName = "AudioBookBay"
     override val languages = setOf(BookLanguage.EN)
     override val infrastructureGroup = "bittorrent"
+    override val shelves = listOf(
+        SourceShelf("latest", "AudioBookBay: Latest", "Recent English audiobook torrents"),
+        SourceShelf("scifi", "AudioBookBay: Sci-Fi", "Science fiction & cyberpunk audiobooks"),
+        SourceShelf("fantasy", "AudioBookBay: Fantasy", "Fantasy audiobooks"),
+    )
 
     override suspend fun search(query: String, page: Int): SourceResult<List<SourceBook>> {
         val q = URLEncoder.encode(query.trim().lowercase(), "UTF-8")
@@ -164,11 +75,22 @@ class AudioBookBaySource(web: SourceHttp, engine: TorrentEngine) : TorrentAudiob
         return web.get(BASE + path).mapOk { AudioBookBayParser.parseSearch(it, id) }
     }
 
+    override suspend fun shelf(id: String, page: Int): SourceResult<List<SourceBook>> {
+        val path = when (id) {
+            "latest" -> if (page > 0) "/page/${page + 1}/" else "/"
+            "scifi" -> if (page > 0) "/audio-books/type/sci-fi/page/${page + 1}/" else "/audio-books/type/sci-fi/"
+            "fantasy" -> if (page > 0) "/audio-books/type/fantasy/page/${page + 1}/" else "/audio-books/type/fantasy/"
+            else -> return super.shelf(id, page)
+        }
+        return web.get(BASE + path).mapOk { AudioBookBayParser.parseSearch(it, this.id) }
+    }
+
     override suspend fun details(ref: SourceBookRef): SourceResult<SourceBookDetails> = topic(ref.key).mapOk { it.details }
 
     override suspend fun release(key: String): SourceResult<TorrentRelease> = topic(key).parseOk { topic ->
         val hash = topic.hash ?: return@parseOk SourceResult.Failed(FailureKind.PARSE)
-        SourceResult.Ok(TorrentRelease(TorrentLink.magnet(hash, topic.details.book.title, topic.trackers), topic.kbps))
+        val trackers = (topic.trackers + PirateBayParser.TRACKERS).distinct()
+        SourceResult.Ok(TorrentRelease(TorrentLink.magnet(hash, topic.details.book.title, trackers), topic.kbps))
     }
 
     private suspend fun topic(key: String): SourceResult<AudioBookBayParser.Topic> =
@@ -190,16 +112,20 @@ internal object AudioBookBayParser {
         Jsoup.parse(html, AudioBookBaySource.BASE).select("div.post").mapNotNull { post ->
             val link = post.selectFirst(".postTitle a[href]") ?: return@mapNotNull null
             val key = keyOf(link.attr("href")) ?: return@mapNotNull null
+            val infoText = post.selectFirst(".postInfo")?.text().orEmpty()
+            val langSection = infoText.substringAfter("Language:", "").substringBefore("Keywords:").trim()
+            if (langSection.isNotEmpty() && !langSection.startsWith("English", ignoreCase = true)) return@mapNotNull null
             val (title, author) = SiteText.splitTitleAuthor(link.text())
+            if (title.isEmpty() || containsCyrillic(title)) return@mapNotNull null
             SourceBook(
                 ref = SourceBookRef(source, key),
-                title = title.takeIf { it.isNotEmpty() } ?: return@mapNotNull null,
+                title = title,
                 authors = listOfNotNull(author),
                 narrators = emptyList(),
                 coverUrl = post.selectFirst(".postContent img[src]")?.absUrl("src")?.takeIf { it.isNotBlank() },
                 durationSec = null,
-                genres = post.selectFirst(".postInfo")?.text()?.substringAfter("Category:", "")?.substringBefore("Language")
-                    ?.split(' ', ' ')?.map { it.trim() }?.filter { it.length > 2 }?.take(2).orEmpty(),
+                genres = infoText.substringAfter("Category:", "").substringBefore("Language")
+                    .split(Regex("""[\s\u00A0]+""")).map { it.trim() }.filter { it.length > 2 }.take(2),
             )
         }
 
@@ -295,10 +221,12 @@ internal object PirateBayParser {
             val o = e as? JsonObject ?: return@mapNotNull null
             val id = o.str("id")?.takeIf { it != "0" } ?: return@mapNotNull null
             if ((o.str("seeders")?.toIntOrNull() ?: 0) <= 0) return@mapNotNull null
-            val parsed = TorrentTitle.parse(o.str("name") ?: return@mapNotNull null)
+            val rawName = o.str("name") ?: return@mapNotNull null
+            if (containsCyrillic(rawName)) return@mapNotNull null
+            val parsed = TorrentTitle.parse(rawName)
             SourceBook(
                 ref = SourceBookRef(source, id),
-                title = parsed.title.takeIf { it.isNotEmpty() } ?: return@mapNotNull null,
+                title = parsed.title.takeIf { it.isNotEmpty() && !containsCyrillic(it) } ?: return@mapNotNull null,
                 authors = parsed.authors,
                 narrators = emptyList(),
                 coverUrl = null,

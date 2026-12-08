@@ -2,6 +2,7 @@ package com.example.myapplication.audiobooks.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -56,6 +58,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.AsyncImage
 import com.example.myapplication.audiobooks.data.BookSearchAdder
+import com.example.myapplication.audiobooks.data.SearchScope
 import com.example.myapplication.audiobooks.domain.source.SourceBook
 import com.example.myapplication.network.AppLanguage
 import com.example.myapplication.ui.shared.mininotif.MiniNotif
@@ -83,6 +86,7 @@ fun BookSearchOverlay(
     val ru = language == AppLanguage.RU
 
     var query by remember { mutableStateOf("") }
+    var selectedScope by remember { mutableStateOf(SearchScope.ALL) }
     var results by remember { mutableStateOf<List<SourceBook>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
     var searchedOnce by remember { mutableStateOf(false) }
@@ -93,14 +97,14 @@ fun BookSearchOverlay(
         runCatching { focusRequester.requestFocus() }
     }
 
-    fun runSearch() {
+    fun runSearch(targetScope: SearchScope = selectedScope) {
         val q = query.trim()
         if (q.isEmpty()) return
         scope.launch {
             searching = true
             searchedOnce = true
             results = try {
-                adder.search(q)
+                adder.search(q, targetScope)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -159,7 +163,39 @@ fun BookSearchOverlay(
                 shape = RoundedCornerShape(16.dp),
             )
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SearchScope.entries.forEach { entry ->
+                val selected = entry == selectedScope
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(
+                            if (selected) BrandOrange
+                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                        )
+                        .clickable {
+                            selectedScope = entry
+                            if (query.isNotBlank()) runSearch(entry)
+                        }
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = entry.label,
+                        color = if (selected) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.onBackground,
+                        fontFamily = SnProFamily,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        fontSize = 12.sp,
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
 
         when {
             searching -> {
@@ -170,7 +206,7 @@ fun BookSearchOverlay(
             searchedOnce && results.isEmpty() -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        text = if (ru) "Ничего не найдено" else "No audiobooks found",
+                        text = "No English audiobooks found in ${selectedScope.label}",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontFamily = SnProFamily,
                         fontSize = 15.sp,
@@ -180,11 +216,7 @@ fun BookSearchOverlay(
             !searchedOnce -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        text = if (ru) {
-                            "Поиск по Subsonic, Audiobookshelf, сайтам, Internet Archive и торрентам"
-                        } else {
-                            "Search Subsonic, Audiobookshelf, web sources, Internet Archive & torrents"
-                        },
+                        text = "Search English audiobooks across AudioBookBay, Archive.org, Web, Pirate Bay, Audiobookshelf & Subsonic",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontFamily = SnProFamily,
                         fontSize = 14.sp,
@@ -230,21 +262,45 @@ fun BookSearchOverlay(
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
+                                val isAbb = book.ref.source.value == "audiobookbay"
+                                val sourceLabel = if (isAbb) "AudioBookBay" else book.ref.source.value
                                 val meta = listOfNotNull(
                                     book.authors.joinToString(", ").takeIf { it.isNotBlank() },
                                     book.narrators.joinToString(", ").takeIf { it.isNotBlank() },
-                                    book.ref.source.value,
                                 ).joinToString(" · ")
-                                if (meta.isNotBlank()) {
-                                    Spacer(Modifier.height(2.dp))
-                                    Text(
-                                        text = meta,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        fontFamily = SnProFamily,
-                                        fontSize = 12.sp,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(top = 3.dp),
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(6.dp))
+                                            .background(
+                                                if (isAbb) BrandOrange.copy(alpha = 0.16f)
+                                                else MaterialTheme.colorScheme.surfaceVariant,
+                                            )
+                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                    ) {
+                                        Text(
+                                            text = sourceLabel,
+                                            color = if (isAbb) BrandOrange else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontFamily = SnProFamily,
+                                            fontWeight = FontWeight.Medium,
+                                            fontSize = 11.sp,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                    if (meta.isNotBlank()) {
+                                        Text(
+                                            text = meta,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontFamily = SnProFamily,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                             }
                             Spacer(Modifier.width(8.dp))

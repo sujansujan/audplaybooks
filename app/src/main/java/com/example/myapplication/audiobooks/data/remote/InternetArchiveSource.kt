@@ -33,7 +33,7 @@ class InternetArchiveSource(web: SourceHttp, nowMs: () -> Long = System::current
     override val displayName = "Internet Archive"
     override val languages = setOf(BookLanguage.EN)
     override val infrastructureGroup = "archive.org"
-    override val shelves = listOf(SourceShelf("popular", "LibriVox: классика вслух", "Бесплатно и законно, на английском"))
+    override val shelves = listOf(SourceShelf("popular", "LibriVox Classics", "Free public-domain audiobooks in English"))
 
     override suspend fun search(query: String, page: Int): SourceResult<List<SourceBook>> {
         val words = query.trim().replace(Regex("""[()":]"""), " ").trim()

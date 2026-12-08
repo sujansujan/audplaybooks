@@ -8,7 +8,7 @@ import androidx.media3.datasource.cache.SimpleCache
 import java.io.File
 
 /**
- * Shared LRU disk cache (512 MB) for HTTP/HTTPS audiobook streams, keyed by stable `vetro-audio://` URIs.
+ * Shared LRU disk cache (2 GB) for HTTP/HTTPS audiobook streams, keyed by stable `vetro-audio://` URIs.
  */
 @UnstableApi
 class AudiobookStreamCache(context: Context) {
@@ -35,6 +35,6 @@ class AudiobookStreamCache(context: Context) {
 
     private companion object {
         const val CACHE_DIR_NAME = "audiobook_stream_cache"
-        const val MAX_CACHE_BYTES = 512L * 1024 * 1024
+        const val MAX_CACHE_BYTES = 2L * 1024 * 1024 * 1024
     }
 }

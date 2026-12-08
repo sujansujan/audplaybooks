@@ -1,6 +1,7 @@
 package com.example.myapplication.audiobooks.torrent
 
 import android.content.Context
+import com.example.myapplication.audiobooks.domain.source.NaturalAudioOrder
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
@@ -30,11 +31,18 @@ import org.libtorrent4j.swig.settings_pack
  * Отдача ограничена: протокол требует делиться, но трафик пользователя не должен уходить на чужие
  * загрузки.
  */
-class TorrentEngine(private val root: File) {
-    constructor(context: Context) : this(File(context.filesDir, "audiobooks/torrents"))
+class TorrentEngine(
+    private val root: File,
+    private val isWifi: () -> Boolean = { true },
+) {
+    constructor(context: Context, isWifi: () -> Boolean = { true }) :
+        this(File(context.filesDir, "audiobooks/torrents"), isWifi)
 
     private val metaDir = File(root, ".meta").apply { mkdirs() }
     private val infos = ConcurrentHashMap<String, TorrentInfo>()
+    private val windowStates = ConcurrentHashMap<String, TorrentCacheWindow.State>()
+    private val windowAudioIndices = ConcurrentHashMap<String, Set<Int>>()
+    private val windowLastPiece = ConcurrentHashMap<String, Int>()
     private val pieceWaitLock = ReentrantLock()
     private val pieceFinishedCondition = pieceWaitLock.newCondition()
 
@@ -90,11 +98,114 @@ class TorrentEngine(private val root: File) {
         val hash = info.infoHash()
         val hex = hash.toHex()
         trimStorage(activeHash = hex)
-        session.find(hash)?.takeIf { it.isValid }?.let { return it }
+        windowAudioIndices[hex] = audio
+        val existing = session.find(hash)?.takeIf { it.isValid }
+        if (existing != null) {
+            updateStreamingWindow(existing, currentPiece = windowLastPiece[hex] ?: -1, audioFiles = audio)
+            return existing
+        }
         val priorities = Array(info.numFiles()) { if (it in audio) Priority.DEFAULT else Priority.IGNORE }
         val dir = File(root, hex).apply { mkdirs() }
         session.download(info, dir, null, priorities, null, TorrentFlags.SEQUENTIAL_DOWNLOAD)
-        return session.find(hash) ?: throw IOException("torrent did not start")
+        val handle = session.find(hash) ?: throw IOException("torrent did not start")
+        updateStreamingWindow(handle, currentPiece = -1, audioFiles = audio)
+        return handle
+    }
+
+    @Synchronized
+    fun updateStreamingWindow(
+        handle: TorrentHandle,
+        currentPiece: Int,
+        fileIndex: Int? = null,
+        audioFiles: Set<Int>? = null,
+    ) {
+        if (!handle.isValid) return
+        val info = runCatching { handle.torrentFile() }.getOrNull() ?: return
+        val hex = info.infoHash().toHex()
+        val pieceLength = info.pieceLength()
+        val numPieces = info.numPieces()
+        if (pieceLength <= 0 || numPieces <= 0) return
+
+        val files = info.files()
+        val audio = audioFiles ?: windowAudioIndices[hex]
+            ?: (0 until info.numFiles()).filter { TorrentFiles.isAudio(files.fileName(it)) }.toSet()
+        if (audio.isEmpty()) return
+        windowAudioIndices[hex] = audio
+
+        val orderedAudioFiles = audio.sortedWith { a, b ->
+            NaturalAudioOrder.compare(files.filePath(a), files.filePath(b))
+        }
+        val orderedPieces = ArrayList<Int>(numPieces)
+        val seenPieces = HashSet<Int>(numPieces)
+        val tailPieces = HashSet<Int>()
+
+        for (idx in orderedAudioFiles) {
+            val size = files.fileSize(idx)
+            if (size <= 0) continue
+            val offset = files.fileOffset(idx)
+            val firstPiece = (offset / pieceLength).toInt().coerceIn(0, numPieces - 1)
+            val lastPiece = ((offset + size - 1L) / pieceLength).toInt().coerceIn(firstPiece, numPieces - 1)
+            for (p in firstPiece..lastPiece) {
+                if (seenPieces.add(p)) orderedPieces += p
+            }
+            val lowerName = files.fileName(idx).lowercase()
+            if ((fileIndex == null || fileIndex == idx) && (lowerName.endsWith(".m4b") || lowerName.endsWith(".m4a"))) {
+                for (p in (lastPiece - 1).coerceAtLeast(firstPiece)..lastPiece) {
+                    tailPieces += p
+                }
+            }
+        }
+        if (orderedPieces.isEmpty()) return
+
+        val activePiece = if (currentPiece in 0 until numPieces) currentPiece else orderedPieces.first()
+        val prevState = windowStates[hex]
+        val wifi = isWifi()
+        if (prevState != null && prevState.isWifi == wifi && windowLastPiece[hex] == activePiece) {
+            return
+        }
+        windowLastPiece[hex] = activePiece
+
+        val plan = TorrentCacheWindow.computePlan(
+            orderedAudioPieces = orderedPieces,
+            pieceLength = pieceLength,
+            currentPiece = activePiece,
+            isWifi = wifi,
+            previousState = prevState,
+            tailPieces = tailPieces,
+            alreadyDownloaded = { p -> handle.havePiece(p) },
+        )
+        windowStates[hex] = plan.state
+
+        val currentPriorities = handle.piecePriorities()
+        if (currentPriorities.size == numPieces) {
+            var changed = false
+            val next = Array(numPieces) { p ->
+                val target = when (plan.priorities[p]) {
+                    TorrentCacheWindow.PiecePriority.TOP -> Priority.TOP_PRIORITY
+                    TorrentCacheWindow.PiecePriority.DEFAULT -> Priority.DEFAULT
+                    TorrentCacheWindow.PiecePriority.IGNORE -> Priority.IGNORE
+                    null -> if (handle.havePiece(p)) Priority.DEFAULT else Priority.IGNORE
+                }
+                if (currentPriorities[p] != target) changed = true
+                target
+            }
+            if (changed) handle.prioritizePieces(next)
+        }
+        plan.deadlinePieces.forEachIndexed { index, piece ->
+            if (!handle.havePiece(piece)) {
+                handle.setPieceDeadline(piece, index * 150)
+            }
+        }
+    }
+
+    /** Re-evaluates active torrents when network connectivity changes (e.g. Cellular <-> Wi-Fi). */
+    fun refreshActiveWindows() {
+        for (hex in windowAudioIndices.keys.toList()) {
+            val hash = runCatching { Sha1Hash.parseHex(hex) }.getOrNull() ?: continue
+            val handle = session.find(hash)?.takeIf { it.isValid } ?: continue
+            val piece = windowLastPiece[hex] ?: -1
+            updateStreamingWindow(handle, currentPiece = piece)
+        }
     }
 
     fun awaitPieceUpdate(timeoutMs: Long) {
@@ -123,6 +234,9 @@ class TorrentEngine(private val root: File) {
             if (dir.deleteRecursively()) {
                 File(metaDir, "${dir.name}.torrent").delete()
                 infos.remove(dir.name.lowercase())
+                windowStates.remove(dir.name.lowercase())
+                windowAudioIndices.remove(dir.name.lowercase())
+                windowLastPiece.remove(dir.name.lowercase())
                 total -= size
             }
         }
@@ -140,6 +254,9 @@ class TorrentEngine(private val root: File) {
         }
         metaDir.listFiles()?.forEach { it.delete() }
         infos.clear()
+        windowStates.clear()
+        windowAudioIndices.clear()
+        windowLastPiece.clear()
     }
 
     /** Файл [index] сейчас слушают: он важнее остальных. */

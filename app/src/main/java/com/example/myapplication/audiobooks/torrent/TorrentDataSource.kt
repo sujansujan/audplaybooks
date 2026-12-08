@@ -42,16 +42,10 @@ class TorrentDataSource(private val engine: TorrentEngine) : BaseDataSource(true
         fileOffset = files.fileOffset(fileIndex)
         pieceLength = info.pieceLength()
         val size = files.fileSize(fileIndex)
-        val fileName = files.fileName(fileIndex).lowercase()
-        if ((fileName.endsWith(".m4b") || fileName.endsWith(".m4a")) && size > 0 && pieceLength > 0) {
-            val lastPiece = ((fileOffset + size - 1) / pieceLength).toInt()
-            val firstPiece = (fileOffset / pieceLength).toInt()
-            for (p in (lastPiece - 1).coerceAtLeast(firstPiece)..lastPiece) {
-                if (!h.havePiece(p)) h.setPieceDeadline(p, 0)
-            }
-        }
         position = dataSpec.position
         if (position > size) throw IOException("position beyond file")
+        val initialPiece = if (pieceLength > 0) ((fileOffset + position) / pieceLength).toInt() else 0
+        engine.updateStreamingWindow(h, currentPiece = initialPiece, fileIndex = fileIndex, audioFiles = audio)
         remaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) dataSpec.length else size - position
         transferStarted(dataSpec)
         return remaining
@@ -63,6 +57,7 @@ class TorrentDataSource(private val engine: TorrentEngine) : BaseDataSource(true
         val h = handle ?: throw IOException("not opened")
         val absolute = fileOffset + position
         val piece = (absolute / pieceLength).toInt()
+        engine.updateStreamingWindow(h, currentPiece = piece, fileIndex = fileIndex)
         awaitPiece(h, piece)
         val pieceEnd = (piece + 1).toLong() * pieceLength
         val n = minOf(length.toLong(), remaining, pieceEnd - absolute).toInt()

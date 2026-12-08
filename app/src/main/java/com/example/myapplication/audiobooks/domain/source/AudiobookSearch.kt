@@ -22,19 +22,24 @@ class AudiobookSearch(private val sources: List<AudiobookSource>) {
     suspend fun searchAll(query: String, timeoutMs: Long = SEARCH_TIMEOUT_MS, pages: Int = 1): List<SourceBook> =
         gatherWithGrace(
             blocks = sources.map { source ->
-                suspend {
-                    coroutineScope {
-                        (0 until pages.coerceAtLeast(1)).map { page ->
-                            async {
-                                withTimeoutOrNull(timeoutMs) { (source.search(query, page) as? SourceResult.Ok)?.value }.orEmpty()
-                            }
-                        }.awaitAll().flatten().distinctBy { it.ref }
-                    }
-                }
+                suspend { searchSource(source, query, pages, timeoutMs) }
             },
             hardTimeoutMs = timeoutMs,
             graceMs = GRACE_MS,
         ).flatten()
+
+    suspend fun searchSource(
+        source: AudiobookSource,
+        query: String,
+        pages: Int = 1,
+        timeoutMs: Long = SEARCH_TIMEOUT_MS,
+    ): List<SourceBook> = coroutineScope {
+        (0 until pages.coerceAtLeast(1)).map { page ->
+            async {
+                withTimeoutOrNull(timeoutMs) { (source.search(query, page) as? SourceResult.Ok)?.value }.orEmpty()
+            }
+        }.awaitAll().flatten().distinctBy { it.ref }
+    }
 
     /** Все озвучки того же произведения у всех источников (включая саму [book], если она там есть). */
     suspend fun sameWork(title: String, authors: List<String>): List<SourceBook> =
@@ -59,9 +64,9 @@ class AudiobookSearch(private val sources: List<AudiobookSource>) {
     fun rank(source: SourceId): Int = sources.indexOfFirst { it.id == source }.let { if (it < 0) Int.MAX_VALUE else it }
 
     private companion object {
-        const val SEARCH_TIMEOUT_MS = 12_000L
-        /** Сколько ждём остальных сайтов после первого непустого ответа. */
-        const val GRACE_MS = 4_000L
+        const val SEARCH_TIMEOUT_MS = 15_000L
+        /** How long we wait for slower sites (e.g. AudioBookBay) after the first non-empty response. */
+        const val GRACE_MS = 7_000L
     }
 }
 

@@ -21,20 +21,11 @@ import com.example.myapplication.audiobooks.data.PendingCatalogAudio
 import com.example.myapplication.data.local.AppLanguagePrefs
 import com.example.myapplication.audiobooks.data.local.LocalFolderSource
 import com.example.myapplication.audiobooks.data.local.LocalLibraryImporter
-import com.example.myapplication.audiobooks.data.remote.Aknigi24Source
 import com.example.myapplication.audiobooks.data.remote.AudiobookshelfSource
-import com.example.myapplication.audiobooks.data.remote.AudioknigaOneSource
-import com.example.myapplication.audiobooks.data.remote.AudioknigiFunSource
-import com.example.myapplication.audiobooks.data.remote.BazaKnigSource
 import com.example.myapplication.audiobooks.data.remote.InternetArchiveSource
 import com.example.myapplication.audiobooks.data.remote.IpaudioWpSource
-import com.example.myapplication.audiobooks.data.remote.IzibSource
-import com.example.myapplication.audiobooks.data.remote.KnigavuheMetadata
-import com.example.myapplication.audiobooks.data.remote.KnigavuheSource
 import com.example.myapplication.audiobooks.data.remote.RealAudiobooksSource
-import com.example.myapplication.audiobooks.data.remote.SlushatKnigiSource
 import com.example.myapplication.audiobooks.data.remote.SubsonicSource
-import com.example.myapplication.audiobooks.data.remote.YaknigaSource
 import com.example.myapplication.audiobooks.data.remote.web.SourceHttp
 import com.example.myapplication.audiobooks.domain.enrichment.BookAiIdentity
 import com.example.myapplication.audiobooks.domain.enrichment.BookCoverFinder
@@ -46,10 +37,9 @@ import com.example.myapplication.audiobooks.domain.source.ManifestResolver
 import com.example.myapplication.audiobooks.domain.source.OffMainSource
 import com.example.myapplication.audiobooks.playback.AudiobookLauncher
 import com.example.myapplication.audiobooks.playback.AudiobookStreamCache
+import com.example.myapplication.audiobooks.playback.NetworkState
 import com.example.myapplication.audiobooks.torrent.AudioBookBaySource
-import com.example.myapplication.audiobooks.torrent.AudiobooSource
 import com.example.myapplication.audiobooks.torrent.PirateBaySource
-import com.example.myapplication.audiobooks.torrent.RutorSource
 import com.example.myapplication.audiobooks.torrent.TorrentEngine
 import com.example.myapplication.audiobooks.ui.AudiobookPlayerState
 import com.example.myapplication.audiobooks.ui.details.BookDetailsViewModel
@@ -71,10 +61,12 @@ import org.koin.dsl.module
 val audiobookModule = module {
     single { AudiobookFeatureGate(enabled = BuildConfig.AUDIOBOOKS_ENABLED) }
     single { LocalFolderSource(get()) }
-    single { TorrentEngine(androidContext()) }
+    single {
+        val ctx = androidContext()
+        TorrentEngine(ctx, isWifi = { NetworkState.isUnmeteredWifi(ctx) })
+    }
     single { AudiobookStreamCache(androidContext()) }
     single { AudiobookMarkerStore(get()) }
-    single { KnigavuheMetadata(get(), TokenBucketRateLimiter(maxTokens = 2.0, refillTokensPerSecond = 1.0)) }
 
     single {
         val http = get<OkHttpClient>()
@@ -88,25 +80,14 @@ val audiobookModule = module {
         buildList<AudiobookSource> {
             add(SubsonicSource(site(http), account = { accounts.account(UserAccountKind.SUBSONIC) }))
             add(get<AudiobookshelfSource>())
-            // RU
-            add(Aknigi24Source(http, TokenBucketRateLimiter(maxTokens = 3.0, refillTokensPerSecond = 2.0)))
-            add(YaknigaSource(site(http)))
-            add(AudioknigaOneSource(site(http)))
-            add(IzibSource(site(http)))
-            add(KnigavuheSource(site(http)))
-            add(BazaKnigSource(site(http)))
-            add(SlushatKnigiSource(site(http)))
-            add(AudioknigiFunSource(site(http)))
-            // EN (+ Internet Archive)
+            if (TorrentEngine.isSupported) {
+                add(AudioBookBaySource(site(http), get<TorrentEngine>()))
+            }
             add(InternetArchiveSource(site(http)))
             add(RealAudiobooksSource(site(http)))
             IpaudioWpSource.SITES.forEach { (id, name, base) -> add(IpaudioWpSource(site(http), id, name, base)) }
             if (TorrentEngine.isSupported) {
-                val torrents = get<TorrentEngine>()
-                add(RutorSource(site(http), torrents))
-                add(AudiobooSource(site(http), torrents))
-                add(AudioBookBaySource(site(http), torrents))
-                add(PirateBaySource(site(http), torrents))
+                add(PirateBaySource(site(http), get<TorrentEngine>()))
             }
         }.map { OffMainSource(it) }
     }
@@ -141,12 +122,8 @@ val audiobookModule = module {
             get(),
             get(),
             alternatives = get(),
-            catalog = get(),
-            pending = JsonMapFileStore(
-                File(androidContext().filesDir, "audiobooks/catalog_pending.json"),
-                PendingCatalogAudio.serializer(),
-                "CatalogPending",
-            ),
+            catalog = null,
+            pending = null,
         )
     }
 
@@ -167,7 +144,7 @@ val audiobookModule = module {
 
     single { BookAiIdentity(ask = null) }
     single { BookTitleAlternatives(get(), get(), get()) }
-    single { BookWorkEnrichment(get(), get(), catalog = get()) }
+    single { BookWorkEnrichment(get(), get(), catalog = null) }
     single {
         BookCoverFinder(
             search = get(),
@@ -189,7 +166,6 @@ val audiobookModule = module {
                 CachedShelf.serializer(),
                 "BooksCatalog",
             ),
-            metadata = get(),
             search = get(),
         )
     }

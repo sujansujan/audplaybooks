@@ -121,40 +121,31 @@ fun AudiobookSettingsSheet(
                 color = MaterialTheme.colorScheme.onBackground,
             )
 
-            // Language & Theme
+            // Theme & Language (English-only catalog)
             SectionCard(isDark) {
                 Text(
-                    if (ru) "Язык" else "Language",
+                    "Theme",
                     fontFamily = SnProFamily,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 15.sp,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ChoiceChip("English", language == AppLanguage.EN) {
-                        scope.launch { settings.edit { it[AppLanguagePrefs.KEY] = AppLanguage.EN.name } }
-                    }
-                    ChoiceChip("Русский", language == AppLanguage.RU) {
-                        scope.launch { settings.edit { it[AppLanguagePrefs.KEY] = AppLanguage.RU.name } }
-                    }
-                }
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    if (ru) "Тема" else "Theme",
-                    fontFamily = SnProFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 15.sp,
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ChoiceChip(if (ru) "Система" else "System", theme == AppTheme.SYSTEM) {
+                    ChoiceChip("System", theme == AppTheme.SYSTEM) {
                         scope.launch { settings.edit { it[AppThemePrefs.KEY] = AppTheme.SYSTEM.name } }
                     }
-                    ChoiceChip(if (ru) "Светлая" else "Light", theme == AppTheme.LIGHT) {
+                    ChoiceChip("Light", theme == AppTheme.LIGHT) {
                         scope.launch { settings.edit { it[AppThemePrefs.KEY] = AppTheme.LIGHT.name } }
                     }
-                    ChoiceChip(if (ru) "Тёмная" else "Dark", theme == AppTheme.DARK) {
+                    ChoiceChip("Dark", theme == AppTheme.DARK) {
                         scope.launch { settings.edit { it[AppThemePrefs.KEY] = AppTheme.DARK.name } }
                     }
                 }
+                Text(
+                    text = "Catalog language: English only",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontFamily = SnProFamily,
+                    fontSize = 13.sp,
+                )
             }
 
             // Audiobookshelf
@@ -276,7 +267,13 @@ fun AudiobookSettingsSheet(
 
             // Storage & Cache
             SectionCard(isDark) {
-                Text(if (ru) "Кэш и торренты" else "Storage & Cache", fontFamily = SnProFamily, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text("Storage & Cache", fontFamily = SnProFamily, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text(
+                    "Wi-Fi: sequentially caches the full book in background.\nCellular: keeps a 100 MB rolling buffer ahead, refilling when < 25 MB remains.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontFamily = SnProFamily,
+                    fontSize = 12.sp,
+                )
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Text(
                         "${if (ru) "Аудиокэш" else "Stream cache"}: ${formatMb(cacheBytes)}",

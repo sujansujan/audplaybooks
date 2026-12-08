@@ -85,8 +85,7 @@ class MainActivity : FragmentActivity() {
 
         setContent {
             val isSystemDark = isSystemInDarkTheme()
-            val language by remember { AppLanguagePrefs.flow(settingsStore) }
-                .collectAsStateWithLifecycle(initialValue = AppLanguagePrefs.DEFAULT)
+            val language = com.example.myapplication.network.AppLanguage.EN
             val theme by remember { AppThemePrefs.flow(settingsStore) }
                 .collectAsStateWithLifecycle(initialValue = AppTheme.SYSTEM)
 

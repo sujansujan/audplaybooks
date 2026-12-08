@@ -7,30 +7,11 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Izib, Internet Archive и английские сайты — живые страницы от 2026-09-26. */
+/** Internet Archive and English web sources — parser tests. */
 class MoreSiteParsersTest {
 
     private fun fixture(path: String): String =
         checkNotNull(javaClass.classLoader?.getResource("audiobooks/$path")) { path }.readText()
-
-    @Test
-    fun `izib search and player json`() {
-        val hits = IzibParser.parseSearch(fixture("izib/search-soljaris.html"))
-        val radio = hits.first { it.ref.key == "art1992" }
-        assertEquals("Солярис", radio.title)
-        assertEquals(listOf("Станислав Лем"), radio.authors)
-        assertTrue(radio.narrators.contains("Александр Филиппенко"))
-
-        val book = IzibParser.parseBook(fixture("izib/book-art1992.html"), "art1992")!!
-        assertEquals(14, book.tracks.size)
-        assertEquals(933L, book.tracks.first().durationSec)
-        assertTrue(book.tracks.first().url.startsWith("https://r4.audioknigi.xyz/"))
-        assertTrue(book.tracks.first().url.contains("?md5="))
-        assertEquals(listOf("Станислав Лем"), book.details.book.authors)
-        assertEquals(4, book.details.book.narrators.size)
-        assertTrue(book.expiresAt!! > 0)
-        assertTrue(!book.blocked)
-    }
 
     @Test
     fun `internet archive search and item files`() {

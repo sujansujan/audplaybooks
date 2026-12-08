@@ -1,0 +1,294 @@
+package com.example.myapplication.audiobooks.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.AsyncImage
+import com.example.myapplication.audiobooks.data.BookSearchAdder
+import com.example.myapplication.audiobooks.domain.source.SourceBook
+import com.example.myapplication.network.AppLanguage
+import com.example.myapplication.ui.shared.mininotif.MiniNotif
+import com.example.myapplication.ui.shared.theme.BrandOrange
+import com.example.myapplication.ui.shared.theme.IosDesign
+import com.example.myapplication.ui.shared.theme.IosScroll
+import com.example.myapplication.ui.shared.theme.SnProFamily
+import com.example.myapplication.ui.shared.theme.isAppInDarkTheme
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import org.koin.compose.koinInject
+
+@Composable
+fun BookSearchOverlay(
+    language: AppLanguage,
+    onClose: () -> Unit,
+    onOpenBook: (SourceBook) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val adder: BookSearchAdder = koinInject()
+    val libraryTitles by adder.libraryTitles.collectAsStateWithLifecycle(initialValue = emptySet())
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val isDark = isAppInDarkTheme()
+    val ru = language == AppLanguage.RU
+
+    var query by remember { mutableStateOf("") }
+    var results by remember { mutableStateOf<List<SourceBook>>(emptyList()) }
+    var searching by remember { mutableStateOf(false) }
+    var searchedOnce by remember { mutableStateOf(false) }
+    var addingKey by remember { mutableStateOf<String?>(null) }
+    val focusRequester = remember { FocusRequester() }
+
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+    }
+
+    fun runSearch() {
+        val q = query.trim()
+        if (q.isEmpty()) return
+        scope.launch {
+            searching = true
+            searchedOnce = true
+            results = try {
+                adder.search(q)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            } finally {
+                searching = false
+            }
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(IosDesign.screenGradient(isDark))
+            .statusBarsPadding()
+            .imePadding()
+            .padding(horizontal = 16.dp),
+    ) {
+        Spacer(Modifier.height(10.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            IconButton(onClick = onClose) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                    contentDescription = if (ru) "Назад" else "Back",
+                    tint = MaterialTheme.colorScheme.onBackground,
+                )
+            }
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier
+                    .weight(1f)
+                    .focusRequester(focusRequester),
+                singleLine = true,
+                placeholder = {
+                    Text(
+                        text = if (ru) "Название, автор или чтец" else "Title, author, or narrator",
+                        fontFamily = SnProFamily,
+                    )
+                },
+                leadingIcon = {
+                    Icon(Icons.Rounded.Search, contentDescription = null)
+                },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(Icons.Rounded.Close, contentDescription = null)
+                        }
+                    }
+                },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { runSearch() }),
+                shape = RoundedCornerShape(16.dp),
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+
+        when {
+            searching -> {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = BrandOrange)
+                }
+            }
+            searchedOnce && results.isEmpty() -> {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = if (ru) "Ничего не найдено" else "No audiobooks found",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontFamily = SnProFamily,
+                        fontSize = 15.sp,
+                    )
+                }
+            }
+            !searchedOnce -> {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text(
+                        text = if (ru) {
+                            "Поиск по Subsonic, Audiobookshelf, сайтам, Internet Archive и торрентам"
+                        } else {
+                            "Search Subsonic, Audiobookshelf, web sources, Internet Archive & torrents"
+                        },
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontFamily = SnProFamily,
+                        fontSize = 14.sp,
+                        modifier = Modifier.padding(horizontal = 24.dp),
+                    )
+                }
+            }
+            else -> {
+                LazyColumn(
+                    flingBehavior = IosScroll.flingBehavior(),
+                    contentPadding = PaddingValues(bottom = 96.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(results, key = { "${it.ref.source.value}:${it.ref.key}" }) { book ->
+                        val inLibrary = adder.key(book.title) in libraryTitles
+                        val bookKey = "${book.ref.source.value}:${book.ref.key}"
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(IosDesign.groupRowBackground(isDark))
+                                .clickable { onOpenBook(book) }
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            AsyncImage(
+                                model = book.coverUrl,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .size(56.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    text = book.title,
+                                    color = MaterialTheme.colorScheme.onBackground,
+                                    fontFamily = SnProFamily,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 15.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                val meta = listOfNotNull(
+                                    book.authors.joinToString(", ").takeIf { it.isNotBlank() },
+                                    book.narrators.joinToString(", ").takeIf { it.isNotBlank() },
+                                    book.ref.source.value,
+                                ).joinToString(" · ")
+                                if (meta.isNotBlank()) {
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        text = meta,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        fontFamily = SnProFamily,
+                                        fontSize = 12.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(if (inLibrary) BrandOrange.copy(alpha = 0.16f) else BrandOrange)
+                                    .clickable(enabled = !inLibrary && addingKey != bookKey) {
+                                        addingKey = bookKey
+                                        scope.launch {
+                                            val ok = adder.add(book)
+                                            addingKey = null
+                                            MiniNotif.show(
+                                                context,
+                                                if (ok) {
+                                                    if (ru) "Добавлено в библиотеку" else "Added to library"
+                                                } else {
+                                                    if (ru) "Не удалось добавить" else "Could not add book"
+                                                },
+                                            )
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (addingKey == bookKey) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = androidx.compose.ui.graphics.Color.White,
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = if (inLibrary) Icons.Rounded.Check else Icons.Rounded.Add,
+                                        contentDescription = null,
+                                        tint = if (inLibrary) BrandOrange else androidx.compose.ui.graphics.Color.White,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

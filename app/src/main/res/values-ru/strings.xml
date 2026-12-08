@@ -1,0 +1,7 @@
+<resources>
+    <string name="external_list_oauth_opening_registration">Открываем сайт для регистрации OAuth-приложения. Укажите redirect URI точно как в local.properties.example, добавьте ключи, пересоберите проект и повторите вход.</string>
+    <string name="external_list_oauth_add_secret_rebuild">Добавьте client secret в local.properties и пересоберите проект. Затем войдите снова.</string>
+    <string name="external_list_oauth_success">Вход выполнен. Запуск выбранного действия…</string>
+    <string name="external_list_oauth_error">Не удалось завершить вход</string>
+    <string name="list_sync_cancelled">Синхронизация отменена</string>
+</resources>

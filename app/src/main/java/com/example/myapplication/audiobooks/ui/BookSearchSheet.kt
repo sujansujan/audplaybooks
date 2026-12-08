@@ -78,6 +78,7 @@ fun BookSearchOverlay(
     onClose: () -> Unit,
     onOpenBook: (SourceBook) -> Unit,
     modifier: Modifier = Modifier,
+    showBackButton: Boolean = true,
 ) {
     val adder: BookSearchAdder = koinInject()
     val libraryTitles by adder.libraryTitles.collectAsStateWithLifecycle(initialValue = emptySet())
@@ -153,12 +154,14 @@ fun BookSearchOverlay(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            IconButton(onClick = onClose) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                    contentDescription = "Back",
-                    tint = MaterialTheme.colorScheme.onBackground,
-                )
+            if (showBackButton) {
+                IconButton(onClick = onClose) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = MaterialTheme.colorScheme.onBackground,
+                    )
+                }
             }
             OutlinedTextField(
                 value = query,
@@ -280,7 +283,7 @@ fun BookSearchOverlay(
             !searchedOnce -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Text(
-                        text = "Search English audiobooks across AudioBookBay, Archive.org, Web, Pirate Bay, Audiobookshelf & Subsonic",
+                        text = "Search AudioBookBay (#1 priority) with fallback to Pirate Bay, Web & Archive.org — or paste a magnet / info-hash",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontFamily = SnProFamily,
                         fontSize = 14.sp,

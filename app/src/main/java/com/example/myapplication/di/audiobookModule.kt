@@ -19,13 +19,12 @@ import com.example.myapplication.audiobooks.data.CachedShelf
 import com.example.myapplication.audiobooks.data.NarrationChain
 import com.example.myapplication.audiobooks.data.PendingCatalogAudio
 import com.example.myapplication.data.local.AppLanguagePrefs
+import com.example.myapplication.audiobooks.data.local.AudiobookStorageFolder
 import com.example.myapplication.audiobooks.data.local.LocalFolderSource
 import com.example.myapplication.audiobooks.data.local.LocalLibraryImporter
-import com.example.myapplication.audiobooks.data.remote.AudiobookshelfSource
 import com.example.myapplication.audiobooks.data.remote.InternetArchiveSource
 import com.example.myapplication.audiobooks.data.remote.IpaudioWpSource
 import com.example.myapplication.audiobooks.data.remote.RealAudiobooksSource
-import com.example.myapplication.audiobooks.data.remote.SubsonicSource
 import com.example.myapplication.audiobooks.data.remote.web.SourceHttp
 import com.example.myapplication.audiobooks.domain.enrichment.BookAiIdentity
 import com.example.myapplication.audiobooks.domain.enrichment.BookCoverFinder
@@ -48,8 +47,6 @@ import com.example.myapplication.audiobooks.ui.AudiobookPlayerState
 import com.example.myapplication.audiobooks.ui.details.BookDetailsViewModel
 import com.example.myapplication.audiobooks.ui.home.BooksHomeViewModel
 import com.example.myapplication.data.local.JsonMapFileStore
-import com.example.myapplication.media.source.PlaybackSourceConfigStore
-import com.example.myapplication.media.source.UserAccountKind
 import com.example.myapplication.network.TokenBucketRateLimiter
 import com.phnem.vetro.BuildConfig
 import java.io.File
@@ -64,38 +61,29 @@ import org.koin.dsl.module
 val audiobookModule = module {
     single { AudiobookFeatureGate(enabled = BuildConfig.AUDIOBOOKS_ENABLED) }
     single { LocalFolderSource(get()) }
+    single { AudiobookStorageFolder(androidContext()) }
     single {
         val ctx = androidContext()
-        TorrentEngine(ctx, isWifi = { NetworkState.isUnmeteredWifi(ctx) })
+        TorrentEngine(ctx, isWifi = { NetworkState.isUnmeteredWifi(ctx) }, storageFolder = get())
     }
     single { AudiobookStreamCache(androidContext()) }
     single { AudiobookMarkerStore(get()) }
     single { TorrentReleaseCache(androidContext()) }
     single { MagnetTorrentSource(site(get()), get(), get()) }
 
-    single {
-        val http = get<OkHttpClient>()
-        val accounts = get<PlaybackSourceConfigStore>()
-        AudiobookshelfSource(site(http), account = { accounts.account(UserAccountKind.AUDIOBOOKSHELF) })
-    }
-
     single(named(AUDIOBOOK_SOURCES)) {
         val http = get<OkHttpClient>()
-        val accounts = get<PlaybackSourceConfigStore>()
         val releases = get<TorrentReleaseCache>()
         buildList<AudiobookSource> {
-            add(SubsonicSource(site(http), account = { accounts.account(UserAccountKind.SUBSONIC) }))
-            add(get<AudiobookshelfSource>())
+            // AudioBookBay is #1 priority; if it fails or has no match, fallback to other English sources.
             if (TorrentEngine.isSupported) {
                 add(AudioBookBaySource(abbSite(http), get<TorrentEngine>(), releases))
                 add(get<MagnetTorrentSource>())
-            }
-            add(InternetArchiveSource(site(http)))
-            add(RealAudiobooksSource(site(http)))
-            IpaudioWpSource.SITES.forEach { (id, name, base) -> add(IpaudioWpSource(site(http), id, name, base)) }
-            if (TorrentEngine.isSupported) {
                 add(PirateBaySource(site(http), get<TorrentEngine>(), releases))
             }
+            add(RealAudiobooksSource(site(http)))
+            IpaudioWpSource.SITES.forEach { (id, name, base) -> add(IpaudioWpSource(site(http), id, name, base)) }
+            add(InternetArchiveSource(site(http)))
         }.map { OffMainSource(it) }
     }
 

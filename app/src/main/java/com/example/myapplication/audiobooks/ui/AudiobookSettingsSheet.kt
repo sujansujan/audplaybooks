@@ -1,5 +1,11 @@
 package com.example.myapplication.audiobooks.ui
 
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -7,12 +13,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -21,13 +24,11 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -37,24 +38,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
-import com.example.myapplication.audiobooks.data.remote.audiobookshelfLogin
-import com.example.myapplication.audiobooks.data.remote.web.SourceHttp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.myapplication.audiobooks.data.local.AudiobookStorageFolder
 import com.example.myapplication.audiobooks.playback.AudiobookStreamCache
 import com.example.myapplication.audiobooks.torrent.TorrentEngine
-import com.example.myapplication.data.local.AppLanguagePrefs
 import com.example.myapplication.data.local.AppTheme
 import com.example.myapplication.data.local.AppThemePrefs
-import com.example.myapplication.media.source.PlaybackSourceConfigStore
-import com.example.myapplication.media.source.UserAccountConfig
-import com.example.myapplication.media.source.UserAccountKind
 import com.example.myapplication.network.AppLanguage
-import com.example.myapplication.network.TokenBucketRateLimiter
 import com.example.myapplication.ui.shared.components.MotionBottomSheet
 import com.example.myapplication.ui.shared.mininotif.MiniNotif
 import com.example.myapplication.ui.shared.theme.BrandOrange
@@ -63,7 +61,6 @@ import com.example.myapplication.ui.shared.theme.isAppInDarkTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import org.koin.compose.koinInject
 import org.koin.core.qualifier.named
 
@@ -74,11 +71,12 @@ fun AudiobookSettingsSheet(
     theme: AppTheme,
     onDismiss: () -> Unit,
 ) {
-    val store: PlaybackSourceConfigStore = koinInject()
     val settings: DataStore<Preferences> = koinInject(named("settings"))
-    val okHttp: OkHttpClient = koinInject()
     val streamCache: AudiobookStreamCache = koinInject()
     val torrentEngine: TorrentEngine = koinInject()
+    val storageFolder: AudiobookStorageFolder = koinInject()
+    val folderPath by storageFolder.folderPath.collectAsStateWithLifecycle()
+    val isShared by storageFolder.isSharedAccessible.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val isDark = isAppInDarkTheme()
@@ -86,17 +84,28 @@ fun AudiobookSettingsSheet(
     var cacheBytes by remember { mutableLongStateOf(streamCache.sizeBytes()) }
     var torrentBytes by remember { mutableLongStateOf(torrentEngine.storageBytes()) }
 
-    val savedAbs = remember { store.account(UserAccountKind.AUDIOBOOKSHELF) }
-    var absUrl by remember { mutableStateOf(savedAbs?.baseUrl.orEmpty()) }
-    var absUser by remember { mutableStateOf(savedAbs?.username.orEmpty()) }
-    var absPass by remember { mutableStateOf(savedAbs?.password.orEmpty()) }
-    var absHttp by remember { mutableStateOf(savedAbs?.allowInsecureHttp ?: false) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val obs = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                storageFolder.refreshState()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(obs)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
 
-    val savedSub = remember { store.account(UserAccountKind.SUBSONIC) }
-    var subUrl by remember { mutableStateOf(savedSub?.baseUrl.orEmpty()) }
-    var subUser by remember { mutableStateOf(savedSub?.username.orEmpty()) }
-    var subPass by remember { mutableStateOf(savedSub?.password.orEmpty()) }
-    var subHttp by remember { mutableStateOf(savedSub?.allowInsecureHttp ?: false) }
+    val folderPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val resolved = storageFolder.resolveTreeUriToFile(uri)
+        if (resolved != null && storageFolder.setCustomFolder(resolved)) {
+            MiniNotif.show(context, "Folder updated: ${resolved.absolutePath}")
+        } else {
+            MiniNotif.show(context, "Grant All-Files access first to write to a custom folder")
+        }
+    }
 
     MotionBottomSheet(
         visibleState = visible,
@@ -120,7 +129,7 @@ fun AudiobookSettingsSheet(
                 color = MaterialTheme.colorScheme.onBackground,
             )
 
-            // Theme & Language (English-only catalog)
+            // Theme
             SectionCard(isDark) {
                 Text(
                     "Theme",
@@ -140,126 +149,59 @@ fun AudiobookSettingsSheet(
                     }
                 }
                 Text(
-                    text = "Catalog language: English only",
+                    text = "English audiobooks · AudioBookBay #1 priority with fallback",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontFamily = SnProFamily,
                     fontSize = 13.sp,
                 )
             }
 
-            // Audiobookshelf
+            // Shared Download & Cache Folder
             SectionCard(isDark) {
-                Text("Audiobookshelf", fontFamily = SnProFamily, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                OutlinedTextField(
-                    value = absUrl,
-                    onValueChange = { absUrl = it },
-                    label = { Text("Server URL (https://...)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                Text("Download & Cache Folder", fontFamily = SnProFamily, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text(
+                    text = if (isShared) "Shared storage enabled — other audiobook apps can read downloaded files here."
+                    else "Grant All-Files access so audiobooks download into a shared folder usable by other apps.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontFamily = SnProFamily,
+                    fontSize = 12.sp,
                 )
-                OutlinedTextField(
-                    value = absUser,
-                    onValueChange = { absUser = it },
-                    label = { Text("Username") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                Text(
+                    text = folderPath,
+                    color = MaterialTheme.colorScheme.onBackground,
+                    fontFamily = SnProFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 13.sp,
                 )
-                OutlinedTextField(
-                    value = absPass,
-                    onValueChange = { absPass = it },
-                    label = { Text("Password") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Text("Allow HTTP (LAN)", Modifier.weight(1f), fontSize = 14.sp)
-                    Switch(checked = absHttp, onCheckedChange = { absHttp = it })
-                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
-                        onClick = {
-                            val cfg = UserAccountConfig(absUser, absPass, absUrl, absHttp)
-                            if (!cfg.isValidFor(UserAccountKind.AUDIOBOOKSHELF)) {
-                                MiniNotif.show(context, "Fill URL, username & password")
-                                return@Button
-                            }
-                            scope.launch {
-                                val ok = withContext(Dispatchers.IO) {
-                                    audiobookshelfLogin(SourceHttp(okHttp, TokenBucketRateLimiter(3.0, 2.0)), cfg)
+                    if (!storageFolder.hasAllFilesAccess() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        Button(
+                            onClick = {
+                                val intent = Intent(
+                                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                    Uri.parse("package:${context.packageName}"),
+                                )
+                                runCatching { context.startActivity(intent) }.onFailure {
+                                    context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
                                 }
-                                if (ok) {
-                                    store.saveAccount(UserAccountKind.AUDIOBOOKSHELF, cfg)
-                                    MiniNotif.show(context, "Audiobookshelf connected")
-                                } else {
-                                    MiniNotif.show(context, "Audiobookshelf login failed")
-                                }
-                            }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = BrandOrange),
-                    ) {
-                        Text("Test & Save")
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = BrandOrange),
+                            shape = CircleShape,
+                        ) {
+                            Text("Grant Storage Access", color = Color.White, fontSize = 12.sp)
+                        }
                     }
-                    OutlinedButton(onClick = {
-                        store.clearAccount(UserAccountKind.AUDIOBOOKSHELF)
-                        absUrl = ""; absUser = ""; absPass = ""
-                        MiniNotif.show(context, "Cleared")
-                    }) {
-                        Text("Clear")
+                    OutlinedButton(onClick = { runCatching { folderPicker.launch(null) } }, shape = CircleShape) {
+                        Text("Choose Folder", fontSize = 12.sp)
                     }
-                }
-            }
-
-            // Subsonic
-            SectionCard(isDark) {
-                Text("Subsonic / Navidrome", fontFamily = SnProFamily, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                OutlinedTextField(
-                    value = subUrl,
-                    onValueChange = { subUrl = it },
-                    label = { Text("Server URL (https://...)") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = subUser,
-                    onValueChange = { subUser = it },
-                    label = { Text("Username") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = subPass,
-                    onValueChange = { subPass = it },
-                    label = { Text("Password") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Text("Allow HTTP (LAN)", Modifier.weight(1f), fontSize = 14.sp)
-                    Switch(checked = subHttp, onCheckedChange = { subHttp = it })
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(
+                    OutlinedButton(
                         onClick = {
-                            val cfg = UserAccountConfig(subUser, subPass, subUrl, subHttp)
-                            if (!cfg.isValidFor(UserAccountKind.SUBSONIC)) {
-                                MiniNotif.show(context, "Fill URL, username & password")
-                                return@Button
-                            }
-                            store.saveAccount(UserAccountKind.SUBSONIC, cfg)
-                            MiniNotif.show(context, "Subsonic saved")
+                            storageFolder.resetToDefault()
+                            MiniNotif.show(context, "Reset to default folder")
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = BrandOrange),
+                        shape = CircleShape,
                     ) {
-                        Text("Save")
-                    }
-                    OutlinedButton(onClick = {
-                        store.clearAccount(UserAccountKind.SUBSONIC)
-                        subUrl = ""; subUser = ""; subPass = ""
-                        MiniNotif.show(context, "Cleared")
-                    }) {
-                        Text("Clear")
+                        Text("Reset", fontSize = 12.sp)
                     }
                 }
             }
@@ -291,7 +233,7 @@ fun AudiobookSettingsSheet(
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        "Torrent cache: ${formatMb(torrentBytes)}",
+                        "Torrent storage: ${formatMb(torrentBytes)}",
                         modifier = Modifier.weight(1f),
                         fontSize = 14.sp,
                     )

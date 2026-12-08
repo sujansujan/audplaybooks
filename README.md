@@ -9,9 +9,8 @@ The original MIT copyright notice and permission notice are preserved in [LICENS
 
 ## Audiobook Sources
 
-- **Self-hosted libraries:** Audiobookshelf (with chapter metadata and progress sync) & Subsonic / OpenSubsonic (Navidrome, Airsonic, Gonic)
-- **BitTorrent streaming (English):** `AudioBookBay` (explicit search only, gently rate-limited) + `PirateBay` (`apibay.org`) + **Direct Magnet / Info-Hash paste** via `libtorrent4j` (`MagnetTorrentSource`)
-- **Public domain & English web sources:** Internet Archive (LibriVox & Audio Books & Poetry), RealAudiobooks, and `ipaudio` sites (`Golden Audiobooks`, `Full Length Audiobooks`, `Book Audiobooks`, `App Audiobooks`)
+- **Priority torrent & web sources (English-only, zero self-hosted servers):** `AudioBookBay` (#1 priority, explicit search only) + **Direct Magnet / Info-Hash paste** via `libtorrent4j` (`MagnetTorrentSource`), with automatic fallback to `PirateBay`, `RealAudiobooks`, `ipaudio` sites, and `Internet Archive` (LibriVox)
+- **Local shared folder (`AudiobookStorageFolder`):** Choose any local folder on the device (default `/storage/emulated/0/Audiobooks/AudPlayBooks` when All-Files Access is granted) so downloaded books are real playable files usable by any other audiobook or file app
 - **Local device folders:** Storage Access Framework (`content://`) audio folders (`.mp3`, `.m4b`, `.m4a`, etc.)
 
 ## Offline-First Library & Zero-Nag Caching
@@ -22,7 +21,7 @@ The original MIT copyright notice and permission notice are preserved in [LICENS
 
 ## Streaming, Built-in Downloader & Playback Architecture
 
-- **Built-in Sequential Downloader (`AudiobookDownloadManager`):** Every book details page provides a sequential **Download to Phone** control with live progress, speed, peer count, Pause/Resume/Delete, and a **Ready to stream** indicator so you can tap **Listen** immediately while the rest of the book finishes sequentially on disk.
+- **Built-in Sequential Downloader & Downloads Tab (`AudiobookDownloadManager`):** Dedicated **Downloads** tab with live progress, speed, peers, Pause/Resume/Delete, shared-folder selector, and a **Ready to stream** badge so you can tap **Listen** immediately while sequential downloading finishes into your chosen shared folder.
 - **Lazy URI resolution + 2 GB LRU disk cache:** Tracks use stable `vetro-audio://track/<variant>/<index>` URIs resolved just-in-time via `ResolvingDataSource` + `ManifestResolver`. HTTP/HTTPS streams share Koin's `OkHttpClient` pool via `OkHttpDataSource` and cache chunks in Media3 `SimpleCache` keyed by the stable `vetro-audio://` URI so cached audio survives expiring signed URLs.
 - **Network-aware sequential background caching (`AudiobookStreamPrefetcher` & `TorrentCacheWindow`):**
   - **Unmetered Wi-Fi:** Sequentially caches the full audiobook in background (`CacheWriter` for HTTP streams, sequential piece priorities for torrents) while streaming starts immediately.

@@ -1,32 +1,16 @@
 package com.example.myapplication.audiobooks.ui.home
 
-import com.example.myapplication.ui.shared.mininotif.MiniNotif
-import androidx.compose.ui.unit.toSize
-import androidx.activity.compose.BackHandler
-import androidx.annotation.DrawableRes
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.Icon
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import com.phnem.vetro.R
-import androidx.compose.animation.core.Animatable
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.Orientation
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
-import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,72 +19,61 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.Stable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.LayoutCoordinates
-import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.util.lerp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
-import com.example.myapplication.audiobooks.data.BooksCatalog
-import com.example.myapplication.audiobooks.data.CachedBook
+import coil3.compose.AsyncImage
 import com.example.myapplication.audiobooks.data.ContinueItem
-import com.example.myapplication.audiobooks.ui.getAudiobookStrings
+import com.example.myapplication.audiobooks.data.LOCAL_SOURCE_ID
+import com.example.myapplication.audiobooks.data.LibraryBook
+import com.example.myapplication.audiobooks.playback.AudiobookDownloadManager
+import com.example.myapplication.audiobooks.playback.BookDownloadState
+import com.example.myapplication.audiobooks.playback.DownloadStatus
 import com.example.myapplication.network.AppLanguage
+import com.example.myapplication.ui.shared.mininotif.MiniNotif
 import com.example.myapplication.ui.shared.theme.BrandOrange
 import com.example.myapplication.ui.shared.theme.IosDesign
-import com.example.myapplication.ui.shared.theme.IosScroll
-import com.example.myapplication.ui.shared.theme.MotionTokens
 import com.example.myapplication.ui.shared.theme.SnProFamily
 import com.example.myapplication.ui.shared.theme.isAppInDarkTheme
-import com.example.myapplication.ui.shared.theme.rememberReducedMotion
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.launch
 import org.koin.androidx.compose.koinViewModel
+import org.koin.compose.koinInject
 
-// ==========================================
-// Дом «Книги» (spec/08, видео-референс): «Продолжить», витрина и полки-вееры. Тап по полке —
-// главный переход раздела: обложки веера разворачиваются в ряд на планке страницы полки, как один
-// непрерывный объект (закон 1). Весь морф — одна пружина `progress`, каждый элемент считает из
-// неё свой transform в draw-фазе; раскладка страницы полки измеряется один раз.
-// ==========================================
+private enum class LibraryFilter(val label: String) {
+    ALL("All"),
+    DOWNLOADED("Offline"),
+    IN_PROGRESS("In Progress"),
+}
 
 @UnstableApi
 @Composable
@@ -114,46 +87,42 @@ fun BooksHomeScreen(
     onOpenSettings: (() -> Unit)? = null,
 ) {
     val vm: BooksHomeViewModel = koinViewModel()
+    val downloadManager: AudiobookDownloadManager = koinInject()
     val strings = remember(language) { booksHomeStrings(language) }
     val isDark = isAppInDarkTheme()
-    val content by vm.content.collectAsStateWithLifecycle()
+    val ink = MaterialTheme.colorScheme.onBackground
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val context = LocalContext.current
+
+    val library by vm.library.collectAsStateWithLifecycle()
     val continueItems by vm.continueItems.collectAsStateWithLifecycle()
     val weekMs by vm.weekListenedMs.collectAsStateWithLifecycle()
     val launch by vm.launch.collectAsStateWithLifecycle()
-    val failed by vm.failed.collectAsStateWithLifecycle()
-    val scope = rememberCoroutineScope()
-    val reducedMotion = rememberReducedMotion()
-    val morph = remember { ShelfMorph() }
-    // Открытая полка переживает уход на страницу книги: экран при этом покидает композицию, и
-    // «назад» возвращал на общий список полок вместо той, с которой открыли книгу.
-    var openShelfKey by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
-    var sheetBook by remember { mutableStateOf<CachedBook?>(null) }
-    val context = LocalContext.current
-    val library by vm.library.collectAsStateWithLifecycle()
     val importing by vm.importing.collectAsStateWithLifecycle()
     val importProblem by vm.importProblem.collectAsStateWithLifecycle()
+    val downloadsMap by downloadManager.downloads.collectAsStateWithLifecycle()
+
+    var filter by remember { mutableStateOf(LibraryFilter.ALL) }
+
+    val folderPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocumentTree(),
+    ) { uri -> uri?.let(vm::importFolder) }
+
+    LaunchedEffect(Unit) { onOverlayVisibleChange(false) }
+
     LaunchedEffect(importProblem) {
         val problem = importProblem ?: return@LaunchedEffect
         MiniNotif.show(
             context,
             when {
                 problem.failed == 0 -> "Could not read the folder"
-                else -> "Books added: ${problem.added}, failed: ${problem.failed}. Pick the folder again to retry."
+                else -> "Books added: ${problem.added}, failed: ${problem.failed}."
             },
         )
         vm.consumeImportProblem()
     }
-    // «Добавить» сразу открывает системный выбор папки; выбранная папка уходит в библиотеку.
-    val folderPicker = androidx.activity.compose.rememberLauncherForActivityResult(
-        androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree(),
-    ) { uri -> uri?.let(vm::importFolder) }
 
-    LaunchedEffect(morph.open != null || sheetBook != null) {
-        onOverlayVisibleChange(morph.open != null || sheetBook != null)
-    }
-    // Ошибки запуска без открытого листа (кнопка «Продолжить») — коротким тостом.
     LaunchedEffect(launch) {
-        if (sheetBook != null) return@LaunchedEffect
         val text = when (launch) {
             BooksHomeViewModel.LaunchState.Restricted -> strings.restricted
             BooksHomeViewModel.LaunchState.Unavailable -> strings.unavailable
@@ -163,490 +132,406 @@ fun BooksHomeScreen(
         vm.consumeLaunch()
     }
 
-    // Home always displays the user's own cached library (listened to, favorited, or added) — never fetches remote showcase/shelves.
-    val ownLibrary = library.orEmpty()
-    val libraryByKey = remember(ownLibrary) {
-        ownLibrary.mapNotNull { b -> b.variantId?.let { it.value to b } }.toMap()
-    }
-    val shelves = remember(ownLibrary, strings) {
-        authorShelves(ownLibrary, strings)
+    val continueByVariant = remember(continueItems) {
+        continueItems.mapNotNull { item -> item.variantId?.value?.let { it to item } }.toMap()
     }
 
-    // Вернулись со страницы книги — полка снова открыта, сразу, без полёта обложек.
-    LaunchedEffect(shelves, openShelfKey) {
-        val key = openShelfKey ?: return@LaunchedEffect
-        if (morph.open != null) return@LaunchedEffect
-        shelves.firstOrNull { it.key == key && it.books.isNotEmpty() }?.let { morph.restore(it) }
-    }
-
-    // Свой фон обязателен: без него сквозь страницу просвечивала «вдавленная» соседняя страница
-    // рабочей области. Тот же тёплый градиент, что у настроек и страницы серий.
-    val background = remember(isDark) { IosDesign.screenGradient(isDark) }
-    // «Глава 8 · 37%» на обложках начатых книг — по сохранённому месту (source:key → прогресс).
-    val progressLabels = remember(continueItems, strings) {
-        continueItems.mapNotNull { item ->
-            val key = item.variantId?.value ?: return@mapNotNull null
-            val percent = item.totalMs?.takeIf { it > 0 }?.let { (item.globalMs * 100 / it).coerceIn(0, 100) }
-            val label = buildString {
-                append(strings.chapter(item.chapterIndex.coerceAtLeast(0) + 1))
-                percent?.let { append(" · ").append(it).append('%') }
+    val books = library.orEmpty()
+    val filteredBooks = remember(books, filter, downloadsMap, continueByVariant) {
+        when (filter) {
+            LibraryFilter.ALL -> books
+            LibraryFilter.DOWNLOADED -> books.filter { b ->
+                b.local || b.variantId?.value?.let { downloadsMap[it]?.status == DownloadStatus.COMPLETED } == true
             }
-            key to label
-        }.toMap()
+            LibraryFilter.IN_PROGRESS -> books.filter { b ->
+                b.variantId?.value?.let { continueByVariant.containsKey(it) } == true
+            }
+        }
     }
-    CompositionLocalProvider(LocalBookProgress provides { book -> progressLabels["${book.source}:${book.key}"] }) {
+
+    fun openDetails(b: LibraryBook) {
+        val variant = b.variantId?.value.orEmpty()
+        when {
+            b.local && b.variantId != null -> onOpenBook(LOCAL_SOURCE_ID, b.variantId.value, b.title, b.coverUrl)
+            variant.contains(':') -> onOpenBook(variant.substringBefore(':'), variant.substringAfter(':'), b.title, b.coverUrl)
+        }
+    }
+
     Box(
         modifier
             .fillMaxSize()
-            .background(background)
-            .onPlaced { morph.root = it },
+            .background(IosDesign.screenGradient(isDark)),
     ) {
-        val emptyLibrary = library != null && ownLibrary.isEmpty() && continueItems.isEmpty()
-        HomeList(
-            strings = strings,
-            isDark = isDark,
-            bottomInset = bottomInset,
-            continueItems = continueItems,
-            weekMs = weekMs,
-            shelves = shelves,
-            emptyLibrary = emptyLibrary,
-            morph = morph,
-            onResume = vm::resume,
-            failed = failed,
-            onRetry = vm::retry,
-            onOpenShelf = { shelf ->
-                openShelfKey = shelf.key
-                morph.expand(shelf, scope, reducedMotion)
-            },
-            onAddFolder = { runCatching { folderPicker.launch(null) } },
-            importing = importing > 0,
-            ru = false,
-            onOpenSearch = onOpenSearch,
-            onOpenSettings = onOpenSettings,
-        )
-
-        morph.open?.let { shelf ->
-            val openBook: (CachedBook) -> Unit = { b ->
-                val own = libraryByKey["${b.source}:${b.key}"]
-                when {
-                    // Своя папка: страница собирается из БД и файлов, у сайта её нет.
-                    own != null && own.local && own.variantId != null ->
-                        onOpenBook(com.example.myapplication.audiobooks.data.LOCAL_SOURCE_ID, own.variantId.value, own.title, own.coverUrl)
-                    own != null && own.local -> vm.playLibrary(own)
-                    b.playable -> onOpenBook(b.source, b.key, b.title, b.coverUrl)
-                    else -> sheetBook = b
-                }
-            }
-            val closeShelf: () -> Unit = {
-                openShelfKey = null
-                morph.collapse(scope, reducedMotion)
-            }
-            // Книги (стоящие под углом или корешками) поворачиваются в плоское положение и
-            // разлетаются на свои места в сетке.
-            ShelfPageV2(
-                shelf = shelf,
-                strings = strings,
-                isDark = isDark,
-                morph = morph,
-                onBook = openBook,
-                onClose = closeShelf,
-            )
-            FlyingBooks(morph, shelf)
-        }
-
-        BookSheet(
-            book = sheetBook,
-            strings = strings,
-            isDark = isDark,
-            launch = launch,
-            onListen = vm::play,
-            onDismiss = { sheetBook = null; vm.consumeLaunch() },
-        )
-    }
-    }
-}
-
-// ---------- Список дома ----------
-
-@Composable
-private fun HomeList(
-    strings: BooksHomeStrings,
-    isDark: Boolean,
-    bottomInset: Dp,
-    continueItems: List<ContinueItem>,
-    weekMs: Long,
-    shelves: List<OpenShelf>,
-    emptyLibrary: Boolean,
-    morph: ShelfMorph,
-    failed: Set<String>,
-    onRetry: (String) -> Unit,
-    /** Второй аргумент — сразу открыть полный плеер (тап по карточке), а не только запустить. */
-    onResume: (ContinueItem, Boolean) -> Unit,
-    onOpenShelf: (OpenShelf) -> Unit,
-    onAddFolder: () -> Unit,
-    importing: Boolean = false,
-    ru: Boolean = false,
-    onOpenSearch: (() -> Unit)? = null,
-    onOpenSettings: (() -> Unit)? = null,
-) {
-    val ink = if (isDark) Color.White else Color(0xFF111111)
-    val now = remember(shelves) { System.currentTimeMillis() }
-    LazyColumn(
-        flingBehavior = IosScroll.flingBehavior(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = bottomInset + 24.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = Modifier
-            .fillMaxSize()
-            // Список под раскрытой полкой гаснет; при закрытии возвращается раньше (с 65% пути), чтобы
-            // к посадке книг подложка карточки и нижняя панель были уже видны. Список не сдвигается:
-            // место возврата книги измеряется на старте закрытия.
-            .graphicsLayer {
-                val end = if (morph.closing) HOME_FADE_CLOSE_END else HOME_FADE_END
-                alpha = 1f - (morph.progress.value / end).coerceIn(0f, 1f)
-            },
-    ) {
-        item(key = "header") {
-            Column(Modifier.statusBarsPadding().padding(top = 16.dp, start = 4.dp, end = 4.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(strings.title, color = ink, fontFamily = SnProFamily, fontWeight = FontWeight.Bold, fontSize = 34.sp)
-                    Spacer(Modifier.weight(1f))
-                    if (onOpenSearch != null) {
-                        RoundVectorButton(
-                            icon = Icons.Rounded.Search,
-                            description = "Search",
-                            isDark = isDark,
-                            onClick = onOpenSearch,
+        LazyColumn(
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = bottomInset + 20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            item(key = "header") {
+                Column(Modifier.statusBarsPadding().padding(top = 14.dp, bottom = 4.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = "AudPlayBooks",
+                            color = ink,
+                            fontFamily = SnProFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 30.sp,
+                            modifier = Modifier.weight(1f),
                         )
-                    }
-                    RoundIconButton(
-                        icon = R.drawable.ph_folder_plus,
-                        description = strings.addFolder,
-                        isDark = isDark,
-                        onClick = onAddFolder,
-                    )
-                    if (onOpenSettings != null) {
-                        RoundVectorButton(
-                            icon = Icons.Rounded.Settings,
-                            description = "Settings",
+                        RoundBarButton(
+                            icon = Icons.Rounded.CreateNewFolder,
+                            description = strings.addFolder,
                             isDark = isDark,
-                            onClick = onOpenSettings,
+                            onClick = { runCatching { folderPicker.launch(null) } },
                         )
-                    }
-                }
-                val subtitle = when {
-                    importing -> strings.adding
-                    continueItems.size > 1 -> strings.inProgress(continueItems.size)
-                    weekMs >= 60_000 -> strings.thisWeek(strings.duration(weekMs / 1000))
-                    else -> strings.subtitleEmpty
-                }
-                Text(subtitle, color = ink.copy(alpha = 0.55f), fontFamily = SnProFamily, fontSize = 15.sp)
-            }
-        }
-        continueItems.firstOrNull()?.let { first ->
-            item(key = "continue") {
-                NowPlayingCard(
-                    first,
-                    strings,
-                    onResume = { onResume(first, false) },
-                    onOpen = { onResume(first, true) },
-                )
-            }
-        }
-        items(shelves, key = { it.key }) { shelf ->
-            val topEnd = if (shelf.key == BooksCatalog.SHOWCASE_KEY) {
-                strings.books(shelf.books.count { it.playable })
-            } else {
-                strings.books(shelf.books.size)
-            }
-            val cardTopStart = when {
-                shelf.library -> ""
-                shelf.fetchedAt != null -> strings.updated(strings.ago(now - shelf.fetchedAt))
-                shelf.key in failed -> strings.shelfFailed
-                else -> strings.loading
-            }
-            val cardClick = Modifier
-                .onPlaced { morph.cardCoords[shelf.key] = it }
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    enabled = shelf.books.isNotEmpty() || shelf.key in failed,
-                ) { if (shelf.books.isEmpty()) onRetry(shelf.key) else onOpenShelf(shelf) }
-            // До 3 книг под углом, больше — корешками вперёд, внутри полки — почти плоско.
-            ShelfCardV2(
-                title = shelf.title,
-                subtitle = shelf.subtitle,
-                topStart = cardTopStart,
-                topEnd = if (shelf.books.isEmpty()) "" else topEnd,
-                books = shelf.books,
-                isDark = isDark,
-                // Каждая книга сообщает морфу, откуда ей лететь, и скрывается на время полёта:
-                // вместо неё по экрану летит её копия (FlyingBooks).
-                bookModifier = { index ->
-                    Modifier
-                        .onPlaced { morph.fanCoords["${shelf.key}#$index"] = it }
-                        .graphicsLayer { alpha = morph.cardBookAlpha(shelf.key, index) }
-                },
-                onFaces = { index, faces -> morph.faceLayers["${shelf.key}#$index"] = faces },
-                modifier = cardClick,
-            )
-        }
-        if (emptyLibrary) {
-            item(key = "empty-library") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(IosDesign.groupRowBackground(isDark))
-                        .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text(
-                        text = "Your library is empty",
-                        color = ink,
-                        fontFamily = SnProFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 20.sp,
-                    )
-                    Text(
-                        text = "Search English audiobooks, paste a magnet link or info-hash, or import a local folder. Books you add or listen to stay cached here.",
-                        color = ink.copy(alpha = 0.68f),
-                        fontFamily = SnProFamily,
-                        fontSize = 14.sp,
-                        lineHeight = 20.sp,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        if (onOpenSearch != null) {
-                            OrangeButton(text = "Search Audiobooks", onClick = onOpenSearch)
-                        }
-                        Box(
-                            modifier = Modifier
-                                .height(40.dp)
-                                .clip(CircleShape)
-                                .background(ink.copy(alpha = 0.08f))
-                                .clickable(onClick = onAddFolder)
-                                .padding(horizontal = 18.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = "Import Folder",
-                                color = ink,
-                                fontFamily = SnProFamily,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.sp,
+                        if (onOpenSettings != null) {
+                            RoundBarButton(
+                                icon = Icons.Rounded.Settings,
+                                description = "Settings",
+                                isDark = isDark,
+                                onClick = onOpenSettings,
                             )
                         }
                     }
+                    val subtitle = when {
+                        importing > 0 -> strings.adding
+                        continueItems.isNotEmpty() -> strings.inProgress(continueItems.size)
+                        weekMs >= 60_000 -> strings.thisWeek(strings.duration(weekMs / 1000))
+                        books.isNotEmpty() -> "${books.size} books cached locally"
+                        else -> "Your offline-first audiobook library"
+                    }
+                    Text(subtitle, color = muted, fontFamily = SnProFamily, fontSize = 13.sp)
                 }
             }
-        }
-    }
-}
 
-// ---------- Морф полки ----------
-
-@Stable
-internal class ShelfMorph {
-    var open by mutableStateOf<OpenShelf?>(null)
-        private set
-    val progress = Animatable(0f)
-
-    // Координаты узлов пишутся без состояния (onPlaced), читаются только в момент перехода: так
-    // скролл дома не превращается в поток записей в снапшот (урок stage 3.4 «positions on demand»).
-    val fanCoords = HashMap<String, LayoutCoordinates>()
-
-    /** Слои граней книг на карточках (новые полки): летящая копия рисует именно их. */
-    val faceLayers = HashMap<String, BookFaceLayers>()
-    val cardCoords = HashMap<String, LayoutCoordinates>()
-    val targetCoords = HashMap<Int, LayoutCoordinates>()
-    var root: LayoutCoordinates? = null
-
-    var from by mutableStateOf<List<Rect?>>(emptyList())
-    var to by mutableStateOf<List<Rect?>>(emptyList())
-    var card by mutableStateOf<Rect?>(null)
-
-    /** Закрытие идёт: список возвращается раньше (с 65% пути), а не после остановки книг. */
-    var closing by mutableStateOf(false)
-        private set
-
-    /**
-     * Передача между летящей копией и настоящей обложкой сетки: 0 — виден только полёт, 1 — только
-     * сетка. Идёт по времени уже после остановки книг (книги и обложки стоят на одном месте), а не
-     * по хвосту пружины: хвост растягивает кроссфейд и даёт двойной контур.
-     */
-    val settle = Animatable(0f)
-
-    // ---- Новые полки: прогресс каждой книги и передача между слоями -------------------------
-    // Книги стартуют по очереди (задержка по индексу), поэтому «приземлилась» у каждой своё время.
-    // Всё, что зависит от посадки или старта (подмена слоёв, подписи), считается от прогресса
-    // именно этой книги, а не общего.
-
-    private fun bookDelay(index: Int): Float = minOf(index, 8) * 0.028f
-
-    fun bookProgress(index: Int): Float {
-        val d = bookDelay(index)
-        return ((progress.value - d) / (1f - d)).coerceIn(0f, 1f)
-    }
-
-    private fun flies(index: Int): Boolean = from.getOrNull(index) != null && to.getOrNull(index) != null
-
-    /** Настоящая книга на карточке: скрыта, пока над ней летит копия. */
-    fun cardBookAlpha(key: String, index: Int): Float =
-        if (open?.key == key && flies(index) && bookProgress(index) >= DOCK) 0f else 1f
-
-    /**
-     * Летящая копия растворяется поверх настоящей обложки сетки уже после остановки книг ([settle],
-     * по времени): подмена слоёв не происходит за один кадр. На карточке подмена жёсткая и совпадает
-     * со стоящей книгой до пикселя.
-     */
-    fun overlayAlpha(index: Int): Float {
-        val bp = bookProgress(index)
-        // На карточке копия и стоящая книга рисуют одни и те же слои, поэтому подмена там жёсткая,
-        // но только когда копия отошла от места меньше чем на пиксель (начало и конец пути).
-        val rise = if (bp >= DOCK) 1f else 0f
-        return rise * (1f - settle.value)
-    }
-
-    /**
-     * Настоящая обложка в сетке: скрыта, пока книга летит, и сразу полностью видна под копией, как
-     * только та села. Копия при этом ещё непрозрачна и растворяется сверху: пара «настоящая под
-     * растворяющейся» всё время непрозрачна, а парный кроссфейд (одна гаснет, другая проявляется)
-     * на середине просвечивал бы фон и бледнел.
-     */
-    fun gridCoverAlpha(index: Int): Float =
-        if (flies(index)) (if (bookProgress(index) >= 0.995f || settle.value > 0f) 1f else 0f) else 1f
-
-    /** Подпись под книгой в сетке: только на последних 20% пути этой книги, пока она не села. */
-    fun captionAlpha(index: Int): Float =
-        if (flies(index)) ((bookProgress(index) - 0.8f) / 0.2f).coerceIn(0f, 1f) else 1f
-
-
-    fun expand(shelf: OpenShelf, scope: CoroutineScope, reducedMotion: Boolean) {
-        if (open != null) return
-        closing = false
-        from = (0 until TRACKED).map { rectOf(fanCoords["${shelf.key}#$it"]) }
-        card = rectOf(cardCoords[shelf.key])
-        targetCoords.clear()
-        open = shelf
-        scope.launch {
-            // Кадр на композицию страницы и кадр на раскладку — дальше её позиции известны.
-            withFrameNanos { }
-            withFrameNanos { }
-            to = (0 until TRACKED).map { rectOf(targetCoords[it]) }
-            settle.snapTo(0f)
-            when {
-                reducedMotion -> {
-                    progress.snapTo(1f)
-                    settle.snapTo(1f)
-                }
-                // Новые полки: критическое затухание без отскока, книги не перелетают место посадки.
-                // Порог видимости мелкий: стандартный (0,01) обрывает пружину за ~1% до цели и
-                // последний шаг (несколько пикселей) делается одним кадром — это и есть щелчок.
-                else -> {
-                    progress.animateTo(1f, androidx.compose.animation.core.spring(1f, 380f, 0.0005f))
-                    settle.animateTo(1f, androidx.compose.animation.core.tween(SETTLE_MS))
-                }
-            }
-        }
-    }
-
-    /** Открыть полку без анимации — возврат на неё со страницы книги. */
-    suspend fun restore(shelf: OpenShelf) {
-        if (open != null) return
-        from = emptyList()
-        to = emptyList()
-        open = shelf
-        progress.snapTo(1f)
-        settle.snapTo(1f)
-    }
-
-    fun collapse(scope: CoroutineScope, reducedMotion: Boolean) {
-        val shelf = open ?: return
-        closing = true
-        from = (0 until TRACKED).map { rectOf(fanCoords["${shelf.key}#$it"]) }
-        to = (0 until TRACKED).map { rectOf(targetCoords[it]) }
-        // Копия сразу ложится поверх обложки сетки (они совпадают до пикселя, пока книги стоят).
-        scope.launch { settle.snapTo(0f) }
-        scope.launch {
-            when {
-                reducedMotion -> progress.snapTo(0f)
-                else -> progress.animateTo(0f, androidx.compose.animation.core.spring(1f, 438.6f, 0.0005f))
-            }
-            open = null
-        }
-    }
-
-    /**
-     * Прямоугольник в координатах этого экрана (не всего окна: страница пейджера сдвинута).
-     * Необрезанный: boundsInRoot срезает обложку веера клипом карточки, и полёт стартовал
-     * с укороченной, сдвинутой вверх рамки — в конце закрытия это давало рывок.
-     */
-    private fun rectOf(coords: LayoutCoordinates?): Rect? {
-        val r = root ?: return null
-        if (coords == null || !coords.isAttached || !r.isAttached) return null
-        val topLeft = r.localPositionOf(coords, Offset.Zero)
-        return Rect(topLeft, coords.size.toSize())
-    }
-
-    companion object {
-        /** Новые полки: сколько книг полки отслеживает морф (откуда летят и куда садятся). */
-        const val TRACKED = 24
-
-        /** Длительность передачи между летящей копией и обложкой в сетке, мс. */
-        const val SETTLE_MS = 110
-
-        /** Доля пути, в пределах которой копия ещё неотличима от стоящей на карточке книги (< 1 пикселя). */
-        const val DOCK = 0.0015f
-    }
-}
-
-internal data class OpenShelf(
-    val key: String,
-    val title: String,
-    val subtitle: String,
-    val books: List<CachedBook>,
-    /** null — выдачи ещё нет, карточка показывается скелетом. */
-    val fetchedAt: Long?,
-    /** Полка библиотеки пользователя (автор), а не витрина источника: у неё нет «обновлено». */
-    val library: Boolean = false,
-)
-
-/**
- * Полки библиотеки: одна на автора (по первому автору книги), крупные авторы первыми, без автора —
- * отдельной полкой в конце. Внутри — книги в порядке добавления.
- */
-internal fun authorShelves(books: List<com.example.myapplication.audiobooks.data.LibraryBook>, strings: BooksHomeStrings): List<OpenShelf> {
-    val byAuthor = books.groupBy { it.authors.firstOrNull()?.trim()?.takeIf(String::isNotEmpty) }
-    return byAuthor.entries
-        .sortedWith(compareBy<Map.Entry<String?, List<com.example.myapplication.audiobooks.data.LibraryBook>>> { it.key == null }.thenByDescending { it.value.size })
-        .map { (author, list) ->
-            OpenShelf(
-                key = "author:" + (author ?: "?"),
-                title = author ?: strings.unknownAuthor,
-                // Число книг уже в углу карточки — под названием общая длительность полки.
-                subtitle = list.sumOf { it.durationMs ?: 0L }.takeIf { it > 0 }?.let { strings.duration(it / 1000) }.orEmpty(),
-                books = list.map { b ->
-                    val variant = b.variantId?.value.orEmpty()
-                    CachedBook(
-                        source = variant.substringBefore(':', ""),
-                        key = variant.substringAfter(':', ""),
-                        title = b.title,
-                        authors = b.authors,
-                        narrators = b.narrators,
-                        coverUrl = b.coverUrl,
-                        durationSec = b.durationMs?.div(1000),
-                        narrations = 1,
+            continueItems.firstOrNull()?.let { first ->
+                item(key = "continue") {
+                    ContinueBannerCard(
+                        item = first,
+                        strings = strings,
+                        isDark = isDark,
+                        onResume = { vm.resume(first, expand = true) },
+                        onOpen = {
+                            val variant = first.variantId?.value.orEmpty()
+                            if (variant.startsWith(com.example.myapplication.audiobooks.data.local.LocalFolderSource.PREFIX)) {
+                                onOpenBook(LOCAL_SOURCE_ID, variant, first.title, first.coverUrl)
+                            } else if (variant.contains(':')) {
+                                onOpenBook(variant.substringBefore(':'), variant.substringAfter(':'), first.title, first.coverUrl)
+                            }
+                        },
                     )
-                },
-                fetchedAt = null,
-                library = true,
+                }
+            }
+
+            if (books.isNotEmpty()) {
+                item(key = "filters") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        LibraryFilter.entries.forEach { entry ->
+                            val selected = entry == filter
+                            Box(
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(if (selected) BrandOrange else IosDesign.groupRowBackground(isDark))
+                                    .clickable { filter = entry }
+                                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                            ) {
+                                Text(
+                                    text = entry.label,
+                                    color = if (selected) Color.White else ink,
+                                    fontFamily = SnProFamily,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    fontSize = 13.sp,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            items(filteredBooks, key = { it.workId.value }) { book ->
+                val vid = book.variantId?.value
+                val dl = vid?.let { downloadsMap[it] }
+                val prog = vid?.let { continueByVariant[it] }
+                LibraryBookCard(
+                    book = book,
+                    download = dl,
+                    progress = prog,
+                    strings = strings,
+                    isDark = isDark,
+                    onClick = { openDetails(book) },
+                    onPlay = { vm.playLibrary(book) },
+                )
+            }
+
+            if (library != null && books.isEmpty()) {
+                item(key = "empty-library") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(20.dp))
+                            .background(IosDesign.groupRowBackground(isDark))
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Text(
+                            text = "Your library is empty",
+                            color = ink,
+                            fontFamily = SnProFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 19.sp,
+                        )
+                        Text(
+                            text = "Search AudioBookBay or other English sources, paste a magnet/hash, or import a local folder. Books you add stay cached here with zero background scraping.",
+                            color = muted,
+                            fontFamily = SnProFamily,
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp,
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (onOpenSearch != null) {
+                                Button(
+                                    onClick = onOpenSearch,
+                                    colors = ButtonDefaults.buttonColors(containerColor = BrandOrange),
+                                    shape = CircleShape,
+                                ) {
+                                    Text("Search AudioBookBay", color = Color.White, fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = { runCatching { folderPicker.launch(null) } },
+                                shape = CircleShape,
+                            ) {
+                                Text("Import Folder", fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ContinueBannerCard(
+    item: ContinueItem,
+    strings: BooksHomeStrings,
+    isDark: Boolean,
+    onResume: () -> Unit,
+    onOpen: () -> Unit,
+) {
+    val ink = MaterialTheme.colorScheme.onBackground
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val fraction = item.totalMs?.takeIf { it > 0L }?.let { (item.globalMs.toFloat() / it).coerceIn(0f, 1f) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(18.dp))
+            .background(IosDesign.groupRowBackground(isDark))
+            .clickable(onClick = onOpen)
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            AsyncImage(
+                model = item.coverUrl,
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+            )
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = "CONTINUE LISTENING",
+                    color = BrandOrange,
+                    fontFamily = SnProFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 10.sp,
+                )
+                Text(
+                    text = item.title,
+                    color = ink,
+                    fontFamily = SnProFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val sub = listOfNotNull(
+                    item.authors.joinToString(", ").takeIf { it.isNotBlank() },
+                    strings.chapter(item.chapterIndex.coerceAtLeast(0) + 1),
+                ).joinToString(" · ")
+                Text(sub, color = muted, fontFamily = SnProFamily, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(BrandOrange)
+                    .clickable(onClick = onResume),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.PlayArrow, contentDescription = "Resume", tint = Color.White, modifier = Modifier.size(22.dp))
+            }
+        }
+        if (fraction != null) {
+            LinearProgressIndicator(
+                progress = { fraction },
+                modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
+                color = BrandOrange,
+                trackColor = ink.copy(alpha = 0.1f),
             )
         }
+    }
 }
 
-// ---------- Мелочи ----------
+@Composable
+private fun LibraryBookCard(
+    book: LibraryBook,
+    download: BookDownloadState?,
+    progress: ContinueItem?,
+    strings: BooksHomeStrings,
+    isDark: Boolean,
+    onClick: () -> Unit,
+    onPlay: () -> Unit,
+) {
+    val ink = MaterialTheme.colorScheme.onBackground
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val isDownloading = download != null && (download.status == DownloadStatus.DOWNLOADING || download.status == DownloadStatus.CONNECTING)
+    val isOffline = book.local || download?.status == DownloadStatus.COMPLETED
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(IosDesign.groupRowBackground(isDark))
+            .clickable(onClick = onClick)
+            .padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AsyncImage(
+            model = book.coverUrl,
+            contentDescription = book.title,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(54.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant),
+        )
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                text = book.title,
+                color = ink,
+                fontFamily = SnProFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val meta = listOfNotNull(
+                book.authors.joinToString(", ").takeIf { it.isNotBlank() },
+                book.durationMs?.takeIf { it > 0L }?.let { strings.duration(it / 1000L) },
+            ).joinToString(" · ")
+            if (meta.isNotBlank()) {
+                Text(meta, color = muted, fontFamily = SnProFamily, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (isDownloading) {
+                LinearProgressIndicator(
+                    progress = { download.progress.coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
+                    color = BrandOrange,
+                    trackColor = ink.copy(alpha = 0.1f),
+                )
+                Text(
+                    text = if (download.status == DownloadStatus.CONNECTING) "Connecting…"
+                    else "Downloading ${(download.progress * 100).toInt()}%${if (download.streamReady) " · Ready to stream" else ""}",
+                    color = BrandOrange,
+                    fontFamily = SnProFamily,
+                    fontWeight = FontWeight.Medium,
+                    fontSize = 11.sp,
+                )
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (isOffline) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(Color(0xFF2E7D32).copy(alpha = 0.16f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        ) {
+                            Text(
+                                text = "Offline",
+                                color = if (isDark) Color(0xFF81C784) else Color(0xFF1B5E20),
+                                fontFamily = SnProFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 10.sp,
+                            )
+                        }
+                    }
+                    if (progress != null) {
+                        val pct = progress.totalMs?.takeIf { it > 0L }?.let { " · ${(progress.globalMs * 100 / it).coerceIn(0, 100)}%" }.orEmpty()
+                        Text(
+                            text = "${strings.chapter(progress.chapterIndex.coerceAtLeast(0) + 1)}$pct",
+                            color = muted,
+                            fontFamily = SnProFamily,
+                            fontSize = 11.sp,
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.width(8.dp))
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(CircleShape)
+                .background(BrandOrange.copy(alpha = 0.16f))
+                .clickable(onClick = onPlay),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.PlayArrow,
+                contentDescription = "Listen",
+                tint = BrandOrange,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun RoundBarButton(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    description: String,
+    isDark: Boolean,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            .background(IosDesign.groupRowBackground(isDark))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = description,
+            tint = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.size(20.dp),
+        )
+    }
+}
 
 @Composable
 internal fun OrangeButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
@@ -662,64 +547,3 @@ internal fun OrangeButton(text: String, modifier: Modifier = Modifier, enabled: 
         Text(text, color = Color.White, fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
     }
 }
-
-/** Круглая кнопка шапки: полупрозрачная над градиентом, как хабы настроек; иконка Phosphor 22 dp. */
-@Composable
-internal fun RoundIconButton(
-    @DrawableRes icon: Int,
-    description: String,
-    isDark: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    Box(
-        modifier
-            .size(44.dp)
-            .clip(CircleShape)
-            .background(IosDesign.groupRowBackground(isDark))
-            .clickable(onClickLabel = description, onClick = onClick)
-            .semantics { contentDescription = description },
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            painter = painterResource(icon),
-            contentDescription = null,
-            tint = if (isDark) Color.White else Color(0xFF111111),
-            modifier = Modifier.size(22.dp),
-        )
-    }
-}
-
-@Composable
-private fun RoundVectorButton(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    description: String,
-    isDark: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    Box(
-        modifier
-            .size(44.dp)
-            .clip(CircleShape)
-            .background(IosDesign.groupRowBackground(isDark))
-            .clickable(onClickLabel = description, onClick = onClick)
-            .semantics { contentDescription = description },
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = if (isDark) Color.White else Color(0xFF111111),
-            modifier = Modifier.size(22.dp),
-        )
-    }
-}
-
-
-/**
- * Список дома гаснет раньше, чем проявляется содержимое страницы полки (с t 0,4): у страницы нет
- * своей заливки — под обоими общий градиент раздела, и на обратном ходе не остаётся «чёрного окна».
- */
-private const val HOME_FADE_END = 0.4f
-private const val HOME_FADE_CLOSE_END = 0.65f

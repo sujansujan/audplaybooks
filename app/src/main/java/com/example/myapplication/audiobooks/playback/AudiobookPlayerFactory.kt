@@ -11,8 +11,10 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.example.myapplication.audiobooks.domain.model.VariantId
 import com.example.myapplication.audiobooks.domain.source.ManifestResolver
 import com.example.myapplication.audiobooks.torrent.TorrentEngine
+import java.io.File
 import okhttp3.OkHttpClient
 
 /** A speech-only player owned by AudiobookPlaybackService. */
@@ -26,6 +28,7 @@ object AudiobookPlayerFactory {
         streamCache: AudiobookStreamCache,
         silence: LeveledSilenceChain,
         feedWatchdog: AudioFeedWatchdog,
+        localTrackFile: (VariantId, Int) -> File? = { _, _ -> null },
     ): ExoPlayer {
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
@@ -48,6 +51,7 @@ object AudiobookPlayerFactory {
                             torrents = torrents,
                             okHttpClient = okHttpClient,
                             streamCache = streamCache,
+                            localTrackFile = localTrackFile,
                         ),
                     ),
             )

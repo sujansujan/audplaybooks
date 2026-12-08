@@ -1,6 +1,7 @@
 package com.example.myapplication.audiobooks.playback
 
 import android.content.Context
+import android.net.Uri
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
@@ -9,10 +10,12 @@ import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import com.example.myapplication.audiobooks.domain.model.TrackUriCodec
+import com.example.myapplication.audiobooks.domain.model.VariantId
 import com.example.myapplication.audiobooks.domain.source.ManifestResolver
 import com.example.myapplication.audiobooks.torrent.SchemeRoutingDataSource
 import com.example.myapplication.audiobooks.torrent.TorrentDataSource
 import com.example.myapplication.audiobooks.torrent.TorrentEngine
+import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
 import okhttp3.Call
@@ -34,9 +37,17 @@ object VetroAudioDataSource {
         uriString: String,
         existingHeaders: Map<String, String>,
         resolver: ManifestResolver,
+        localTrackFile: (VariantId, Int) -> File? = { _, _ -> null },
     ): ResolvedTrackSpec {
         val ref = TrackUriCodec.decode(uriString)
             ?: throw IOException("Invalid audiobook track URI")
+        localTrackFile(ref.variant, ref.trackIndex)?.takeIf { it.isFile && it.length() > 0L }?.let { local ->
+            return ResolvedTrackSpec(
+                key = uriString,
+                url = Uri.fromFile(local).toString(),
+                headers = emptyMap(),
+            )
+        }
         val track = try {
             runBlocking { resolver.resolve(ref.variant, ref.trackIndex) }
         } catch (cause: Exception) {
@@ -58,6 +69,7 @@ object VetroAudioDataSource {
         torrents: TorrentEngine,
         okHttpClient: OkHttpClient,
         streamCache: AudiobookStreamCache,
+        localTrackFile: (VariantId, Int) -> File? = { _, _ -> null },
     ): DataSource.Factory {
         val okHttpFactory = OkHttpDataSource.Factory(okHttpClient as Call.Factory)
         val localFactory = DefaultDataSource.Factory(context, okHttpFactory)
@@ -72,13 +84,18 @@ object VetroAudioDataSource {
                 torrent = TorrentDataSource.Factory(torrents),
             ),
             resolver,
+            localTrackFile,
         )
     }
 
-    fun factory(upstream: DataSource.Factory, resolver: ManifestResolver): DataSource.Factory =
+    fun factory(
+        upstream: DataSource.Factory,
+        resolver: ManifestResolver,
+        localTrackFile: (VariantId, Int) -> File? = { _, _ -> null },
+    ): DataSource.Factory =
         ResolvingDataSource.Factory(upstream) { spec: DataSpec ->
             if (spec.uri.scheme != "vetro-audio") return@Factory spec
-            val resolved = resolveSpec(spec.uri.toString(), spec.httpRequestHeaders, resolver)
+            val resolved = resolveSpec(spec.uri.toString(), spec.httpRequestHeaders, resolver, localTrackFile)
             spec.buildUpon()
                 .setKey(resolved.key)
                 .setUri(resolved.url)

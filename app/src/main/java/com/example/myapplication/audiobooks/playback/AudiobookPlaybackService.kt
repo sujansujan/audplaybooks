@@ -1,7 +1,7 @@
 package com.example.myapplication.audiobooks.playback
 
 import android.media.audiofx.LoudnessEnhancer
-import com.example.myapplication.audiobooks.data.remote.AudiobookshelfSource
+import com.example.myapplication.audiobooks.playback.AudiobookDownloadManager
 import com.example.myapplication.audiobooks.playback.AudiobookStreamCache
 import com.example.myapplication.utils.runSuspendCatching
 import okhttp3.OkHttpClient
@@ -62,7 +62,7 @@ class AudiobookPlaybackService : MediaLibraryService() {
     private val okHttpClient: OkHttpClient by inject()
     private val streamCache: AudiobookStreamCache by inject()
     private val torrents: com.example.myapplication.audiobooks.torrent.TorrentEngine by inject()
-    private val audiobookshelf: AudiobookshelfSource by inject()
+    private val downloadManager: AudiobookDownloadManager by inject()
     private val streamPrefetcher by lazy {
         AudiobookStreamPrefetcher(this, manifestResolver, okHttpClient, streamCache)
     }
@@ -99,7 +99,6 @@ class AudiobookPlaybackService : MediaLibraryService() {
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var activeNarrationSpeedKey: String? = null
     private var applyingSavedSpeed = false
-    private var lastAbsSyncAtMs = 0L
     private val handler = Handler(Looper.getMainLooper())
     private val savePosition = object : Runnable {
         override fun run() {
@@ -191,7 +190,7 @@ class AudiobookPlaybackService : MediaLibraryService() {
         }
 
         override fun onEvents(player: Player, events: Player.Events) {
-            if (player.currentMediaItem != null) saveAll(forceRemoteSync = !player.isPlaying)
+            if (player.currentMediaItem != null) saveAll()
             if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) ||
                 events.contains(Player.EVENT_POSITION_DISCONTINUITY)) {
                 refreshChapterMetadata()
@@ -243,6 +242,7 @@ class AudiobookPlaybackService : MediaLibraryService() {
             streamCache = streamCache,
             silence = silence,
             feedWatchdog = feedWatchdog,
+            localTrackFile = { variant, index -> downloadManager.localTrackFile(variant, index) },
         )
         player.addAnalyticsListener(object : AnalyticsListener {
             override fun onAudioUnderrun(
@@ -469,7 +469,7 @@ class AudiobookPlaybackService : MediaLibraryService() {
         sleepTimer.cancel()
         failoverJob?.cancel()
         recoveryScope.cancel()
-        saveAll(forceRemoteSync = true)
+        saveAll()
         runCatching { loudnessEnhancer?.release() }
         loudnessEnhancer = null
         player.removeListener(playerListener)
@@ -552,34 +552,13 @@ class AudiobookPlaybackService : MediaLibraryService() {
     }
 
     /** Очередь — для системного «продолжить», позиция книги — в БД для «Продолжить» на доме. */
-    private fun saveAll(forceRemoteSync: Boolean = false) {
+    private fun saveAll() {
         resumptionStore.save(player)
         progressTracker.save(player, chapterTimeline, chapterVariant)
         val item = player.currentMediaItem ?: return
         val ref = item.localConfiguration?.uri?.toString()?.let(TrackUriCodec::decode) ?: return
         recoveryScope.launch(Dispatchers.IO) {
             manifestResolver.prefetchIfExpiringSoon(ref.variant)
-        }
-        val variantId = ref.variant.value
-        if (variantId.startsWith("audiobookshelf:")) {
-            val now = SystemClock.elapsedRealtime()
-            if (forceRemoteSync || now - lastAbsSyncAtMs >= ABS_SYNC_INTERVAL_MS) {
-                lastAbsSyncAtMs = now
-                val itemId = variantId.removePrefix("audiobookshelf:")
-                val timeline = chapterTimeline?.takeIf { chapterVariant == ref.variant }
-                val globalMs = timeline?.toGlobal(ref.trackIndex, player.currentPosition.coerceAtLeast(0L))
-                    ?: player.currentPosition.coerceAtLeast(0L)
-                val totalMs = timeline?.totalMs
-                val finished = totalMs != null && totalMs > 0 && globalMs >= totalMs - 5_000L
-                recoveryScope.launch(Dispatchers.IO) {
-                    audiobookshelf.syncProgress(
-                        itemId = itemId,
-                        currentTimeSec = globalMs / 1000.0,
-                        durationSec = totalMs?.let { it / 1000.0 },
-                        isFinished = finished,
-                    )
-                }
-            }
         }
     }
 
@@ -873,6 +852,5 @@ class AudiobookPlaybackService : MediaLibraryService() {
         const val KEY_GLOBAL_SPEED = "global_speed"
         const val KEY_SPEED_PREFIX = "speed_"
         const val VOICE_BOOST_GAIN_MB = 450
-        const val ABS_SYNC_INTERVAL_MS = 30_000L
     }
 }

@@ -1,6 +1,7 @@
 package com.example.myapplication.audiobooks.torrent
 
 import android.content.Context
+import com.example.myapplication.audiobooks.data.local.AudiobookStorageFolder
 import com.example.myapplication.audiobooks.domain.source.NaturalAudioOrder
 import java.io.File
 import java.io.IOException
@@ -41,6 +42,7 @@ data class TorrentDownloadSnapshot(
     val isFinished: Boolean,
     val isPaused: Boolean,
     val streamReady: Boolean,
+    val savePath: String? = null,
 )
 
 /**
@@ -49,12 +51,17 @@ data class TorrentDownloadSnapshot(
 class TorrentEngine(
     private val root: File,
     private val isWifi: () -> Boolean = { true },
+    private val storageFolder: AudiobookStorageFolder? = null,
 ) {
-    constructor(context: Context, isWifi: () -> Boolean = { true }) :
-        this(File(context.filesDir, "audiobooks/torrents"), isWifi)
+    constructor(
+        context: Context,
+        isWifi: () -> Boolean = { true },
+        storageFolder: AudiobookStorageFolder? = null,
+    ) : this(File(context.filesDir, "audiobooks/torrents"), isWifi, storageFolder)
 
     private val metaDir = File(root, ".meta").apply { mkdirs() }
     private val pinnedFile = File(root, ".pinned")
+    private val pathsFile = File(root, ".paths")
     private val infos = ConcurrentHashMap<String, TorrentInfo>()
     private val pinnedHashes: MutableSet<String> = ConcurrentHashMap.newKeySet<String>().apply {
         if (pinnedFile.isFile) {
@@ -62,7 +69,22 @@ class TorrentEngine(
                 .getOrNull()?.let(::addAll)
         }
     }
+    private val savedPaths = ConcurrentHashMap<String, String>().apply {
+        if (pathsFile.isFile) {
+            runCatching {
+                pathsFile.readLines().forEach { line ->
+                    val sep = line.indexOf('=')
+                    if (sep > 0) {
+                        val h = line.substring(0, sep).trim().lowercase()
+                        val p = line.substring(sep + 1).trim()
+                        if (h.isNotEmpty() && p.isNotEmpty()) put(h, p)
+                    }
+                }
+            }
+        }
+    }
     private val pausedHashes = ConcurrentHashMap.newKeySet<String>()
+    private val scannedHashes = ConcurrentHashMap.newKeySet<String>()
     private val windowStates = ConcurrentHashMap<String, TorrentCacheWindow.State>()
     private val windowAudioIndices = ConcurrentHashMap<String, Set<Int>>()
     private val windowLastPiece = ConcurrentHashMap<String, Int>()
@@ -117,9 +139,9 @@ class TorrentEngine(
      * тексты) — нет. Повторный вызов возвращает ту же раздачу.
      */
     @Synchronized
-    fun ensure(info: TorrentInfo, audio: Set<Int>): TorrentHandle {
+    fun ensure(info: TorrentInfo, audio: Set<Int>, bookTitle: String? = null): TorrentHandle {
         val hash = info.infoHash()
-        val hex = hash.toHex()
+        val hex = hash.toHex().lowercase()
         trimStorage(activeHash = hex)
         windowAudioIndices[hex] = audio
         val existing = session.find(hash)?.takeIf { it.isValid }
@@ -128,7 +150,7 @@ class TorrentEngine(
             return existing
         }
         val priorities = Array(info.numFiles()) { if (it in audio) Priority.DEFAULT else Priority.IGNORE }
-        val dir = File(root, hex).apply { mkdirs() }
+        val dir = resolveSaveDir(hex, bookTitle ?: info.name().orEmpty())
         session.download(info, dir, null, priorities, null, TorrentFlags.SEQUENTIAL_DOWNLOAD)
         val handle = session.find(hash) ?: throw IOException("torrent did not start")
         updateStreamingWindow(handle, currentPiece = -1, audioFiles = audio)
@@ -237,41 +259,59 @@ class TorrentEngine(
         }
     }
 
-    fun storageBytes(): Long =
-        root.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    fun storageBytes(): Long {
+        val trackedDirs = savedPaths.values.map(::File).filter { it.isDirectory }
+        val legacyDirs = root.listFiles()?.filter { it.isDirectory && it.name != ".meta" }.orEmpty()
+        return (trackedDirs + legacyDirs)
+            .distinctBy { it.absolutePath }
+            .sumOf { d -> d.walkTopDown().filter { it.isFile }.sumOf { it.length() } }
+    }
 
     @Synchronized
     fun trimStorage(maxBytes: Long = DEFAULT_QUOTA_BYTES, activeHash: String? = null) {
-        val dirs = root.listFiles()?.filter { it.isDirectory && it.name != ".meta" } ?: return
-        var total = dirs.sumOf { d -> d.walkTopDown().filter { it.isFile }.sumOf { it.length() } }
+        val entries = buildList<Pair<String, File>> {
+            savedPaths.forEach { (h, p) -> add(h to File(p)) }
+            root.listFiles()?.filter { it.isDirectory && it.name != ".meta" }?.forEach { d ->
+                val h = d.name.lowercase()
+                if (!savedPaths.containsKey(h)) add(h to d)
+            }
+        }.filter { it.second.isDirectory }
+        var total = entries.distinctBy { it.second.absolutePath }
+            .sumOf { (_, d) -> d.walkTopDown().filter { it.isFile }.sumOf { it.length() } }
         if (total <= maxBytes) return
         val active = activeHash?.lowercase()
-        for (dir in dirs.sortedBy { it.lastModified() }) {
+        for ((dirHex, dir) in entries.sortedBy { it.second.lastModified() }) {
             if (total <= maxBytes) break
-            val dirHex = dir.name.lowercase()
             if (dirHex == active || dirHex in pinnedHashes) continue
             runCatching {
-                val hash = Sha1Hash.parseHex(dir.name)
+                val hash = Sha1Hash.parseHex(dirHex)
                 session.find(hash)?.takeIf { it.isValid }?.let { session.remove(it) }
             }
             val size = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
             if (dir.deleteRecursively()) {
-                File(metaDir, "${dir.name}.torrent").delete()
-                infos.remove(dir.name.lowercase())
-                windowStates.remove(dir.name.lowercase())
-                windowAudioIndices.remove(dir.name.lowercase())
-                windowLastPiece.remove(dir.name.lowercase())
+                File(metaDir, "$dirHex.torrent").delete()
+                savedPaths.remove(dirHex)
+                infos.remove(dirHex)
+                windowStates.remove(dirHex)
+                windowAudioIndices.remove(dirHex)
+                windowLastPiece.remove(dirHex)
                 total -= size
             }
         }
+        savePaths()
     }
 
     @Synchronized
     fun clearAll() {
-        val dirs = root.listFiles()?.filter { it.isDirectory && it.name != ".meta" } ?: return
-        for (dir in dirs) {
+        val allDirs = buildList<Pair<String, File>> {
+            savedPaths.forEach { (h, p) -> add(h to File(p)) }
+            root.listFiles()?.filter { it.isDirectory && it.name != ".meta" }?.forEach { d ->
+                add(d.name.lowercase() to d)
+            }
+        }
+        for ((hex, dir) in allDirs) {
             runCatching {
-                val hash = Sha1Hash.parseHex(dir.name)
+                val hash = Sha1Hash.parseHex(hex)
                 session.find(hash)?.takeIf { it.isValid }?.let { session.remove(it) }
             }
             dir.deleteRecursively()
@@ -280,19 +320,22 @@ class TorrentEngine(
         infos.clear()
         pinnedHashes.clear()
         pausedHashes.clear()
+        scannedHashes.clear()
+        savedPaths.clear()
         savePinned()
+        savePaths()
         windowStates.clear()
         windowAudioIndices.clear()
         windowLastPiece.clear()
     }
 
     @Synchronized
-    fun startSequentialDownload(info: TorrentInfo, audio: Set<Int>): TorrentHandle {
+    fun startSequentialDownload(info: TorrentInfo, audio: Set<Int>, bookTitle: String? = null): TorrentHandle {
         val hex = info.infoHash().toHex().lowercase()
         pinnedHashes.add(hex)
         pausedHashes.remove(hex)
         savePinned()
-        val handle = ensure(info, audio)
+        val handle = ensure(info, audio, bookTitle)
         handle.resume()
         windowStates.remove(hex)
         updateStreamingWindow(handle, currentPiece = -1, audioFiles = audio)
@@ -326,10 +369,13 @@ class TorrentEngine(
         val hex = hash.lowercase()
         pinnedHashes.remove(hex)
         pausedHashes.remove(hex)
+        scannedHashes.remove(hex)
         savePinned()
         runCatching {
             session.find(Sha1Hash.parseHex(hex))?.takeIf { it.isValid }?.let { session.remove(it) }
         }
+        savedPaths.remove(hex)?.let { File(it).deleteRecursively() }
+        savePaths()
         File(root, hex).deleteRecursively()
         File(metaDir, "$hex.torrent").delete()
         infos.remove(hex)
@@ -337,6 +383,8 @@ class TorrentEngine(
         windowAudioIndices.remove(hex)
         windowLastPiece.remove(hex)
     }
+
+    fun savePathOf(hash: String): String? = savedPaths[hash.lowercase()]
 
     fun snapshot(hash: String): TorrentDownloadSnapshot? {
         val hex = hash.lowercase()
@@ -359,6 +407,10 @@ class TorrentEngine(
                 } else false
             } ?: false
             val finished = status.isFinished || (totalWanted > 0L && done >= totalWanted)
+            val saveDir = handle.savePath().takeIf { it.isNotBlank() } ?: savedPaths[hex]
+            if (finished && saveDir != null && scannedHashes.add(hex)) {
+                storageFolder?.notifyMediaScanner(File(saveDir))
+            }
             val progress = if (totalWanted > 0L) (done.toFloat() / totalWanted.toFloat()).coerceIn(0f, 1f) else status.progress()
             return TorrentDownloadSnapshot(
                 hash = hex,
@@ -370,6 +422,7 @@ class TorrentEngine(
                 isFinished = finished,
                 isPaused = hex in pausedHashes,
                 streamReady = finished || firstPieceReady || done >= STREAM_READY_BYTES,
+                savePath = saveDir,
             )
         }
         val info = cached(hex) ?: return null
@@ -377,8 +430,9 @@ class TorrentEngine(
         val totalAudio = (0 until info.numFiles())
             .filter { TorrentFiles.isAudio(files.fileName(it)) }
             .sumOf { files.fileSize(it) }
-        val dir = File(root, hex)
-        if (!dir.isDirectory) return null
+        val dir = savedPaths[hex]?.let(::File)?.takeIf { it.isDirectory }
+            ?: File(root, hex).takeIf { it.isDirectory }
+            ?: return null
         val onDisk = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }.coerceAtMost(totalAudio)
         if (onDisk <= 0L && hex !in pinnedHashes) return null
         val finished = totalAudio > 0L && onDisk >= totalAudio
@@ -392,13 +446,39 @@ class TorrentEngine(
             isFinished = finished,
             isPaused = !finished,
             streamReady = finished || onDisk >= STREAM_READY_BYTES,
+            savePath = dir.absolutePath,
         )
+    }
+
+    private fun resolveSaveDir(hex: String, bookTitle: String): File {
+        val existingPath = savedPaths[hex]
+        if (existingPath != null) {
+            val f = File(existingPath)
+            if (f.exists() || f.mkdirs()) return f
+        }
+        val legacyDir = File(root, hex)
+        if (legacyDir.isDirectory && legacyDir.list()?.isNotEmpty() == true) {
+            savedPaths[hex] = legacyDir.absolutePath
+            savePaths()
+            return legacyDir
+        }
+        val target = storageFolder?.bookDir(bookTitle, hex) ?: legacyDir.apply { mkdirs() }
+        savedPaths[hex] = target.absolutePath
+        savePaths()
+        return target
     }
 
     private fun savePinned() {
         runCatching {
             root.mkdirs()
             pinnedFile.writeText(pinnedHashes.sorted().joinToString("\n"))
+        }
+    }
+
+    private fun savePaths() {
+        runCatching {
+            root.mkdirs()
+            pathsFile.writeText(savedPaths.entries.sortedBy { it.key }.joinToString("\n") { "${it.key}=${it.value}" })
         }
     }
 

@@ -30,19 +30,17 @@ val CATALOG_SOURCE = SourceId("vetro-catalog")
 enum class SearchScope(val label: String) {
     ALL("All"),
     AUDIOBOOKBAY("AudioBookBay"),
+    TORRENTS("Torrents"),
     WEB("Web"),
     ARCHIVE("Archive"),
-    TORRENTS("Torrents"),
-    SERVERS("My Servers"),
     ;
 
     fun matches(source: AudiobookSource): Boolean = when (this) {
         ALL -> true
         AUDIOBOOKBAY -> source.id.value == "audiobookbay"
+        TORRENTS -> source.infrastructureGroup == "bittorrent"
         WEB -> source.id.value == "realaudiobooks" || source.infrastructureGroup == "ipaudio"
         ARCHIVE -> source.id.value == "archive_org"
-        TORRENTS -> source.infrastructureGroup == "bittorrent"
-        SERVERS -> source.id.value == "subsonic" || source.id.value == "audiobookshelf"
     }
 }
 
@@ -302,13 +300,14 @@ internal object BookSearchRanking {
     internal fun score(q: List<String>, book: SourceBook): Int {
         val title = tokens(WorkMatch.titleKey(book.title))
         val authors = tokens(book.authors.joinToString(" "))
-        if (title == q) return 1000
+        val abbBoost = if (book.ref.source.value == "audiobookbay") 25 else 0
+        if (title == q) return 1000 + abbBoost
         val inTitle = q.count { qt -> title.any { it == qt } }
         val inTitleStem = q.count { qt -> title.any { stem(it) == stem(qt) } }
         val inAuthor = q.count { qt -> authors.any { stem(it) == stem(qt) } }
         val covered = q.indices.count { i -> title.any { stem(it) == stem(q[i]) } || authors.any { stem(it) == stem(q[i]) } }
         if (covered == 0) return 0
-        var s = covered * 100 + inTitle * 20 + (inTitleStem - inTitle) * 10 + inAuthor * 10
+        var s = covered * 100 + inTitle * 20 + (inTitleStem - inTitle) * 10 + inAuthor * 10 + abbBoost
         if (covered == q.size) s += 200
         // Лишние слова в названии («Последний марсианин» на запрос «марсианин») — чуть ниже точного.
         s -= (title.size - inTitleStem).coerceAtLeast(0) * 5

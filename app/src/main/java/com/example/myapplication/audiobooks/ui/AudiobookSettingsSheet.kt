@@ -48,14 +48,13 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.myapplication.audiobooks.data.local.AudiobookStorageFolder
-import com.example.myapplication.audiobooks.playback.AudiobookStreamCache
-import com.example.myapplication.audiobooks.torrent.TorrentEngine
+import com.example.myapplication.audiobooks.playback.AudiobookDownloadManager
 import com.example.myapplication.data.local.AppTheme
 import com.example.myapplication.data.local.AppThemePrefs
 import com.example.myapplication.network.AppLanguage
 import com.example.myapplication.ui.shared.components.MotionBottomSheet
 import com.example.myapplication.ui.shared.mininotif.MiniNotif
-import com.example.myapplication.ui.shared.theme.BrandOrange
+import com.example.myapplication.ui.shared.theme.IosDesign
 import com.example.myapplication.ui.shared.theme.SnProFamily
 import com.example.myapplication.ui.shared.theme.isAppInDarkTheme
 import kotlinx.coroutines.Dispatchers
@@ -72,8 +71,7 @@ fun AudiobookSettingsSheet(
     onDismiss: () -> Unit,
 ) {
     val settings: DataStore<Preferences> = koinInject(named("settings"))
-    val streamCache: AudiobookStreamCache = koinInject()
-    val torrentEngine: TorrentEngine = koinInject()
+    val downloadManager: AudiobookDownloadManager = koinInject()
     val storageFolder: AudiobookStorageFolder = koinInject()
     val folderPath by storageFolder.folderPath.collectAsStateWithLifecycle()
     val isShared by storageFolder.isSharedAccessible.collectAsStateWithLifecycle()
@@ -81,8 +79,7 @@ fun AudiobookSettingsSheet(
     val context = LocalContext.current
     val isDark = isAppInDarkTheme()
 
-    var cacheBytes by remember { mutableLongStateOf(streamCache.sizeBytes()) }
-    var torrentBytes by remember { mutableLongStateOf(torrentEngine.storageBytes()) }
+    var totalBytes by remember { mutableLongStateOf(downloadManager.totalStorageBytes()) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -141,10 +138,10 @@ fun AudiobookSettingsSheet(
                     ChoiceChip("System", theme == AppTheme.SYSTEM) {
                         scope.launch { settings.edit { it[AppThemePrefs.KEY] = AppTheme.SYSTEM.name } }
                     }
-                    ChoiceChip("Light", theme == AppTheme.LIGHT) {
+                    ChoiceChip("Alucard (Light)", theme == AppTheme.LIGHT) {
                         scope.launch { settings.edit { it[AppThemePrefs.KEY] = AppTheme.LIGHT.name } }
                     }
-                    ChoiceChip("Dark", theme == AppTheme.DARK) {
+                    ChoiceChip("Dracula (Dark)", theme == AppTheme.DARK) {
                         scope.launch { settings.edit { it[AppThemePrefs.KEY] = AppTheme.DARK.name } }
                     }
                 }
@@ -156,12 +153,12 @@ fun AudiobookSettingsSheet(
                 )
             }
 
-            // Shared Download & Cache Folder
+            // Shared Download Folder
             SectionCard(isDark) {
-                Text("Download & Cache Folder", fontFamily = SnProFamily, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text("Shared Download Folder", fontFamily = SnProFamily, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 Text(
-                    text = if (isShared) "Shared storage enabled — other audiobook apps can read downloaded files here."
-                    else "Grant All-Files access so audiobooks download into a shared folder usable by other apps.",
+                    text = if (isShared) "Shared storage enabled — downloads play immediately while saving here and remain usable by other apps."
+                    else "Grant All-Files access so audiobooks download sequentially into a shared folder usable by other apps.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontFamily = SnProFamily,
                     fontSize = 12.sp,
@@ -185,10 +182,13 @@ fun AudiobookSettingsSheet(
                                     context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
                                 }
                             },
-                            colors = ButtonDefaults.buttonColors(containerColor = BrandOrange),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
                             shape = CircleShape,
                         ) {
-                            Text("Grant Storage Access", color = Color.White, fontSize = 12.sp)
+                            Text("Grant Storage Access", fontSize = 12.sp)
                         }
                     }
                     OutlinedButton(onClick = { runCatching { folderPicker.launch(null) } }, shape = CircleShape) {
@@ -206,45 +206,29 @@ fun AudiobookSettingsSheet(
                 }
             }
 
-            // Storage & Cache
+            // Downloads & Storage
             SectionCard(isDark) {
-                Text("Storage & Cache", fontFamily = SnProFamily, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text("Downloads & Storage", fontFamily = SnProFamily, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 Text(
-                    "Wi-Fi: sequentially caches the full book in background.\nCellular: keeps a 100 MB rolling buffer ahead, refilling when < 25 MB remains.",
+                    "Listening starts a single sequential download straight into your selected folder (no duplicate stream cache).\nWi-Fi: downloads full book.\nCellular: keeps a 100 MB rolling lookahead, refilling below 25 MB.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontFamily = SnProFamily,
                     fontSize = 12.sp,
                 )
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        "Stream cache: ${formatMb(cacheBytes)}",
+                        "Downloaded audiobooks: ${formatMb(totalBytes)}",
                         modifier = Modifier.weight(1f),
                         fontSize = 14.sp,
                     )
                     OutlinedButton(onClick = {
                         scope.launch {
-                            withContext(Dispatchers.IO) { streamCache.clear() }
-                            cacheBytes = streamCache.sizeBytes()
-                            MiniNotif.show(context, "Stream cache cleared")
+                            withContext(Dispatchers.IO) { downloadManager.clearAll() }
+                            totalBytes = downloadManager.totalStorageBytes()
+                            MiniNotif.show(context, "All downloads cleared")
                         }
                     }) {
-                        Text("Clear")
-                    }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        "Torrent storage: ${formatMb(torrentBytes)}",
-                        modifier = Modifier.weight(1f),
-                        fontSize = 14.sp,
-                    )
-                    OutlinedButton(onClick = {
-                        scope.launch {
-                            withContext(Dispatchers.IO) { torrentEngine.clearAll() }
-                            torrentBytes = torrentEngine.storageBytes()
-                            MiniNotif.show(context, "Torrents cleared")
-                        }
-                    }) {
-                        Text("Clear")
+                        Text("Clear All")
                     }
                 }
             }
@@ -254,12 +238,11 @@ fun AudiobookSettingsSheet(
 
 @Composable
 private fun SectionCard(isDark: Boolean, content: @Composable () -> Unit) {
-    val bg = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.04f)
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
-            .background(bg)
+            .background(IosDesign.groupRowBackground(isDark))
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
@@ -269,19 +252,21 @@ private fun SectionCard(isDark: Boolean, content: @Composable () -> Unit) {
 
 @Composable
 private fun ChoiceChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    val primary = MaterialTheme.colorScheme.primary
+    val onPrimary = MaterialTheme.colorScheme.onPrimary
     Box(
         modifier = Modifier
             .clip(CircleShape)
-            .background(if (selected) BrandOrange else Color.Gray.copy(alpha = 0.2f))
+            .background(if (selected) primary else MaterialTheme.colorScheme.surfaceVariant)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+            .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
         Text(
             text = label,
-            color = if (selected) Color.White else MaterialTheme.colorScheme.onBackground,
+            color = if (selected) onPrimary else MaterialTheme.colorScheme.onSurface,
             fontFamily = SnProFamily,
             fontWeight = FontWeight.Medium,
-            fontSize = 13.sp,
+            fontSize = 12.sp,
         )
     }
 }

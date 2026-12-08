@@ -39,6 +39,7 @@ class AudiobookLauncher(
     private val playerState: AudiobookPlayerState,
     private val search: AudiobookSearch,
     private val chain: NarrationChain,
+    private val downloadManager: AudiobookDownloadManager? = null,
 ) {
     /** Фоновые дела запуска (сбор цепочки) переживают экран, с которого нажали «Слушать». */
     private val background = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -166,6 +167,9 @@ class AudiobookLauncher(
             ?: startFraction?.let { f -> timeline?.totalMs?.let { (it * f).toLong() } }
         // Глава без разметки на шкале (длины неизвестны) — просто начало её трека.
         val (index, offset) = startGlobal?.let { timeline?.toTrack(it) } ?: ((chapterIndex ?: 0).coerceAtMost(manifest.tracks.lastIndex) to 0L)
+        if (!book.variantId.value.startsWith("local:")) {
+            downloadManager?.startDownload(book.variantId, book.workId, pinFullBook = false)
+        }
         val token = SessionToken(context, ComponentName(context, AudiobookPlaybackService::class.java))
         val future = MediaController.Builder(context, token).buildAsync()
         try {

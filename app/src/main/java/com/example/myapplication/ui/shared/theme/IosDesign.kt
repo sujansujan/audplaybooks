@@ -80,69 +80,45 @@ object IosDesign {
 
     // ---- Материалы уровня 2 (§3.2) — дешёвая alpha-поверхность без рефракции. ----
     fun level2Surface(isDark: Boolean): Color =
-        if (isDark) Color.Black.copy(alpha = 0.75f) else Color.White.copy(alpha = 0.85f)
+        if (isDark) DraculaBackgroundDeep.copy(alpha = 0.88f) else AlucardSurface.copy(alpha = 0.92f)
 
     /** Scrim по умолчанию (§3.2): чёрный, alpha 0.30–0.45; для алертов — 0.4 (§10). */
     fun scrim(alpha: Float = 0.4f): Color = Color.Black.copy(alpha = alpha)
 
-    // ---- Палитра сгруппированного списка. Фирменная монохромная гамма:
-    // чёрный базовый фон + нейтрально-серые ступени для карточек. ----
-    /** Фон экрана за списком: чёрный [DarkBackground] (#000000) / светлый [LightBackground]. */
     fun groupedBackground(isDark: Boolean): Color =
-        if (isDark) DarkBackground else LightBackground
+        if (isDark) DraculaBackground else AlucardBackground
 
-    /**
-     * Фон экрана-списка с тёплой брендовой засветкой сверху: настройки, меню серий, меню глав.
-     *
-     * Одно значение на три экрана, а не литерал в каждом: две копии уже успели разъехаться в
-     * светлой теме (#FFD9CC против #FFD8CB), и третья закрепила бы расхождение как норму.
-     *
-     * К первой трети экрана градиент растворяется в фоне темы — дальше список идёт по обычному
-     * фону, и карточки на нём читаются как всегда.
-     */
     fun screenGradient(isDark: Boolean): Brush {
         val bg = groupedBackground(isDark)
         return if (isDark) {
             Brush.verticalGradient(
                 colorStops = arrayOf(
-                    0f to Color(0xFF430B05),
-                    0.24f to Color(0xFF210907),
-                    0.58f to bg,
+                    0f to Color(0xFF342D4A),
+                    0.24f to Color(0xFF2D2B3D),
+                    0.55f to bg,
                     1f to bg,
                 ),
             )
         } else {
             Brush.verticalGradient(
                 colorStops = arrayOf(
-                    0f to Color(0xFFFFD8CB),
-                    0.28f to Color(0xFFFFEEE8),
-                    0.64f to bg,
+                    0f to Color(0xFFEEE8FF),
+                    0.28f to Color(0xFFF9F4E4),
+                    0.60f to bg,
                     1f to bg,
                 ),
             )
         }
     }
 
-    /** Фон карточки/строки: серая ступень [OverlayThemeTokens.TileBackgroundDark] / белый. */
     fun rowBackground(isDark: Boolean): Color =
-        if (isDark) OverlayThemeTokens.TileBackgroundDark else LightSurface
+        if (isDark) DraculaSurface else AlucardSurface
 
-    /**
-     * Контейнер группы под карточками строк — «карточка в карточке». На ступень ТЕМНЕЕ строк
-     * в тёмной теме и на ступень темнее белого в светлой: сами строки должны читаться выше
-     * контейнера, а не сливаться с ним.
-     */
     fun groupBackground(isDark: Boolean): Color =
-        if (isDark) Color.White.copy(alpha = 0.045f) else Color.Black.copy(alpha = 0.035f)
+        if (isDark) DraculaBackgroundDeep.copy(alpha = 0.75f) else AlucardBackgroundDeep.copy(alpha = 0.85f)
 
-    /**
-     * Заливка карточки строки ВНУТРИ хаба. Намеренно полупрозрачная, а не [rowBackground]:
-     * непрозрачный серый не реагирует на подложку экрана, и на тонированном фоне настроек
-     * карточки оставались нейтрально-серыми, пока сам хаб тон уже подхватил.
-     * Кладётся поверх [groupBackground], поэтому суммарно карточка на ступень светлее хаба.
-     */
     fun groupRowBackground(isDark: Boolean): Color =
-        if (isDark) Color.White.copy(alpha = 0.055f) else Color.White.copy(alpha = 0.55f)
+        if (isDark) DraculaSurface else AlucardSurface
 
     /** Скругление контейнера группы: на ступень крупнее карточки строки ([RadiusMd]). */
     val GroupRadius = 24.dp
@@ -171,11 +147,11 @@ object IosDesign {
      * Light: iOS grouped-sheet = #F2F2F7-фон с белыми группами → наш [LightBackground].
      */
     fun sheetSurface(isDark: Boolean): Color =
-        if (isDark) Color(0xFF111111) else LightBackground
+        if (isDark) DraculaBackgroundDeep else AlucardBackground
 
-    /** Заливка вложенной карточки-опции поверх [rowBackground] (ещё на тон светлее). */
+    /** Elevated option card above [rowBackground]. */
     fun elevatedCard(isDark: Boolean): Color =
-        if (isDark) DarkSurfaceVariant else Color(0xFFF0F0F0)
+        if (isDark) DraculaCurrentLine else AlucardSurfaceVariant
 
     /**
      * Разделитель. Android-поправка (§3.3): 1dp сплошная линия с alpha ~0.15–0.2 вместо

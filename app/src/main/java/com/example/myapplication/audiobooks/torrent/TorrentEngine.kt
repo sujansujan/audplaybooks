@@ -330,15 +330,22 @@ class TorrentEngine(
     }
 
     @Synchronized
-    fun startSequentialDownload(info: TorrentInfo, audio: Set<Int>, bookTitle: String? = null): TorrentHandle {
+    fun startSequentialDownload(
+        info: TorrentInfo,
+        audio: Set<Int>,
+        bookTitle: String? = null,
+        pinFullBook: Boolean = true,
+    ): TorrentHandle {
         val hex = info.infoHash().toHex().lowercase()
-        pinnedHashes.add(hex)
+        if (pinFullBook) {
+            pinnedHashes.add(hex)
+            savePinned()
+        }
         pausedHashes.remove(hex)
-        savePinned()
         val handle = ensure(info, audio, bookTitle)
         handle.resume()
         windowStates.remove(hex)
-        updateStreamingWindow(handle, currentPiece = -1, audioFiles = audio)
+        updateStreamingWindow(handle, currentPiece = windowLastPiece[hex] ?: -1, audioFiles = audio)
         return handle
     }
 

@@ -28,17 +28,13 @@ internal object OverlayThemeTokens {
 
     val RimDark = Color.White.copy(alpha = 0.09f)
     val LabelMutedDark = BrandLightGray
-    /** Главный акцент оверлеев — яркий брендовый оранжевый (#F16001). Имя легаси. */
-    val IconSyncBlue = BrandOrangeBright
+    val IconSyncBlue = DraculaCyan
     /** Алиас акцента синх-панели (не путать с мягкими токенами кнопки сортировки). */
     val AccentSyncBlue: Color get() = IconSyncBlue
-    /** Статус/статистика — тёплый песочный из брендового градиента. Имя легаси. */
-    val IconSignalGreen = BrandOrange
-    /** Аккаунт — светлый персиковый оттенок бренд-оранжевого. Имя легаси. */
-    val IconAccountYellow = Color(0xFFFFB067)
-    val OnSyncBlueButton = Color.White
-    /** Destructive — глубокий брендовый красный, осветлённый для тёмного фона. */
-    val LogoutIconTint = Color(0xFFE5382B)
+    val IconSignalGreen = DraculaGreen
+    val IconAccountYellow = DraculaOrange
+    val OnSyncBlueButton = DraculaBackgroundDeep
+    val LogoutIconTint = DraculaRed
 
     val TileCornerRadius = 20.dp
     val MainTileCornerRadius = 22.dp
@@ -47,8 +43,8 @@ internal object OverlayThemeTokens {
     val SortTileMinHeight = 90.dp
     val ApplyButtonCornerRadius = 14.dp
 
-    val TileBackgroundDark = Color(0xFF171717)
-    val TileIconBgDark = Color.Black.copy(alpha = 0.35f)
+    val TileBackgroundDark = DraculaSurface
+    val TileIconBgDark = DraculaBackgroundDeep.copy(alpha = 0.65f)
 
     /** Базовый radial glow на тёмных плитках оверлея. */
     const val TileGlowAlphaDark = 0.15f
@@ -78,8 +74,8 @@ internal object OverlayThemeTokens {
     val LightCardShadowElevation = 8.dp
 
     /** Кнопка «Применить»: тёмная подложка + приглушённый текст без «кислотных» акцентов. */
-    val ApplyButtonContainerDark = Color(0xFF262626)
-    val ApplyButtonLabelSoft = BrandLightGray
+    val ApplyButtonContainerDark = DraculaCurrentLine
+    val ApplyButtonLabelSoft = DraculaTextSecondary
 
     // ============================================================
     // Glass edge / fill — параметры стеклянных панелей
@@ -100,21 +96,14 @@ internal object OverlayThemeTokens {
     // ============================================================
     // Неоновые акценты — общая палитра для иконок/метрик/индикаторов
     // ============================================================
-    /** Главный яркий акцент (синхронизация, эпизоды) — бренд-оранжевый #F16001. */
-    val AccentNeonBlue: Color = IconSyncBlue
-    /** Песочный (статус, статистика) — #D9C3AB из брендового градиента. */
-    val AccentNeonGreen: Color = IconSignalGreen
-    /** Персиковый (рейтинги, аккаунт). */
-    val AccentNeonYellow: Color = IconAccountYellow
-    /** Фирменный оранжевый (контент, акценты) — #E85002. */
-    val AccentNeonOrange = BrandOrange
-    /** Нейтральный светло-серый (метрики/декор) — #A7A7A7. */
-    val AccentNeonPurple = BrandLightGray
-    /** Тёплый коралловый тинт бренд-оранжевого (favorites, ошибки в инфо-плитках). */
-    val AccentNeonPink = Color(0xFFEF7B54)
-    /** Кнопка подтверждения «В избранное» в шите списка — брендовый песочный. */
-    val FavoriteConfirmGold = BrandOrange
-    val OnFavoriteConfirmGold = Color(0xFF2B2014)
+    val AccentNeonBlue: Color = DraculaCyan
+    val AccentNeonGreen: Color = DraculaGreen
+    val AccentNeonYellow: Color = DraculaYellow
+    val AccentNeonOrange = DraculaOrange
+    val AccentNeonPurple = DraculaPurple
+    val AccentNeonPink = DraculaPink
+    val FavoriteConfirmGold = DraculaYellow
+    val OnFavoriteConfirmGold = DraculaBackgroundDeep
 
     /**
      * Золотой цвет избранного — **единственный** источник для всех признаков избранного:
@@ -153,7 +142,7 @@ internal object OverlayThemeTokens {
      * а оставшихся 4% прозрачности хватает, чтобы под ним угадывалось содержимое, — «прозрачность
      * совсем чуть чуть».
      */
-    val EpisodeMenuSurfaceDark = Color(0xFF1C1C1E).copy(alpha = 0.96f)
+    val EpisodeMenuSurfaceDark = DraculaBackgroundDeep.copy(alpha = 0.96f)
 
     // ============================================================
     // Акценты меню сортировки и меню категорий

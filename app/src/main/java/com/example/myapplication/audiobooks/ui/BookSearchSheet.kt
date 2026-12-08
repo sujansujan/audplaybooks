@@ -63,10 +63,10 @@ import com.example.myapplication.audiobooks.domain.source.SourceBook
 import com.example.myapplication.audiobooks.torrent.MagnetTorrentSource
 import com.example.myapplication.network.AppLanguage
 import com.example.myapplication.ui.shared.mininotif.MiniNotif
-import com.example.myapplication.ui.shared.theme.BrandOrange
 import com.example.myapplication.ui.shared.theme.IosDesign
 import com.example.myapplication.ui.shared.theme.IosScroll
 import com.example.myapplication.ui.shared.theme.SnProFamily
+import com.example.myapplication.ui.shared.theme.appTertiary
 import com.example.myapplication.ui.shared.theme.isAppInDarkTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -204,7 +204,7 @@ fun BookSearchOverlay(
                     modifier = Modifier
                         .clip(CircleShape)
                         .background(
-                            if (selected) BrandOrange
+                            if (selected) MaterialTheme.colorScheme.primary
                             else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
                         )
                         .clickable {
@@ -215,7 +215,7 @@ fun BookSearchOverlay(
                 ) {
                     Text(
                         text = entry.label,
-                        color = if (selected) androidx.compose.ui.graphics.Color.White else MaterialTheme.colorScheme.onBackground,
+                        color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onBackground,
                         fontFamily = SnProFamily,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                         fontSize = 12.sp,
@@ -249,17 +249,17 @@ fun BookSearchOverlay(
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(BrandOrange)
+                                .background(MaterialTheme.colorScheme.primary)
                                 .clickable(enabled = !importingMagnet) { runMagnetImport() }
                                 .padding(horizontal = 20.dp, vertical = 12.dp),
                         ) {
                             if (importingMagnet) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = androidx.compose.ui.graphics.Color.White)
-                                    Text("Fetching torrent metadata…", color = androidx.compose.ui.graphics.Color.White, fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                                    Text("Fetching torrent metadata…", color = MaterialTheme.colorScheme.onPrimary, fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                                 }
                             } else {
-                                Text("Add via Built-in Torrent Client", color = androidx.compose.ui.graphics.Color.White, fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                                Text("Add via Built-in Torrent Client", color = MaterialTheme.colorScheme.onPrimary, fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                             }
                         }
                     }
@@ -267,7 +267,7 @@ fun BookSearchOverlay(
             }
             searching -> {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = BrandOrange)
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
                 }
             }
             searchedOnce && results.isEmpty() -> {
@@ -340,18 +340,19 @@ fun BookSearchOverlay(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     modifier = Modifier.padding(top = 3.dp),
                                 ) {
+                                    val cyan = appTertiary(isDark)
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(6.dp))
                                             .background(
-                                                if (isAbb) BrandOrange.copy(alpha = 0.16f)
+                                                if (isAbb) cyan.copy(alpha = 0.16f)
                                                 else MaterialTheme.colorScheme.surfaceVariant,
                                             )
                                             .padding(horizontal = 6.dp, vertical = 2.dp),
                                     ) {
                                         Text(
                                             text = sourceLabel,
-                                            color = if (isAbb) BrandOrange else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            color = if (isAbb) cyan else MaterialTheme.colorScheme.onSurfaceVariant,
                                             fontFamily = SnProFamily,
                                             fontWeight = FontWeight.Medium,
                                             fontSize = 11.sp,
@@ -371,11 +372,13 @@ fun BookSearchOverlay(
                                 }
                             }
                             Spacer(Modifier.width(8.dp))
+                            val primary = MaterialTheme.colorScheme.primary
+                            val onPrimary = MaterialTheme.colorScheme.onPrimary
                             Box(
                                 modifier = Modifier
                                     .size(36.dp)
                                     .clip(CircleShape)
-                                    .background(if (inLibrary) BrandOrange.copy(alpha = 0.16f) else BrandOrange)
+                                    .background(if (inLibrary) primary.copy(alpha = 0.16f) else primary)
                                     .clickable(enabled = !inLibrary && addingKey != bookKey) {
                                         addingKey = bookKey
                                         scope.launch {
@@ -393,13 +396,13 @@ fun BookSearchOverlay(
                                     CircularProgressIndicator(
                                         modifier = Modifier.size(16.dp),
                                         strokeWidth = 2.dp,
-                                        color = androidx.compose.ui.graphics.Color.White,
+                                        color = onPrimary,
                                     )
                                 } else {
                                     Icon(
                                         imageVector = if (inLibrary) Icons.Rounded.Check else Icons.Rounded.Add,
                                         contentDescription = null,
-                                        tint = if (inLibrary) BrandOrange else androidx.compose.ui.graphics.Color.White,
+                                        tint = if (inLibrary) primary else onPrimary,
                                         modifier = Modifier.size(20.dp),
                                     )
                                 }

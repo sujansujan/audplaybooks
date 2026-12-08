@@ -62,7 +62,10 @@ import com.example.myapplication.audiobooks.domain.timeline.BookTimeline
 import com.example.myapplication.audiobooks.playback.AudiobookSessionCommands
 import com.example.myapplication.ui.shared.components.IosSwitch
 import com.example.myapplication.ui.shared.components.MotionBottomSheet
-import com.example.myapplication.ui.shared.theme.BrandOrange
+import com.example.myapplication.ui.shared.theme.DraculaBackgroundDeep
+import com.example.myapplication.ui.shared.theme.DraculaForeground
+import com.example.myapplication.ui.shared.theme.DraculaPurple
+import com.example.myapplication.ui.shared.theme.DraculaTextSecondary
 import com.example.myapplication.ui.shared.theme.SnProFamily
 import com.example.myapplication.ui.shared.theme.SquircleCornerShape
 import com.example.myapplication.utils.Haptic
@@ -81,8 +84,8 @@ import kotlinx.coroutines.flow.drop
 
 internal enum class PlayerSheet { CHAPTERS, SPEED, TIMER, NARRATION, MORE, MARKERS }
 
-private val Ink = Color.White
-private val Muted = Color.White.copy(alpha = 0.6f)
+private val Ink = DraculaForeground
+private val Muted = DraculaTextSecondary
 
 /** Общая оболочка шторок плеера. */
 @Composable
@@ -96,7 +99,7 @@ internal fun PlayerSheetFrame(
         onDismiss = onDismiss,
         isDark = true,
         panelModifier = Modifier.fillMaxWidth(),
-        containerColor = Color(0xFF17130F),
+        containerColor = DraculaBackgroundDeep,
     ) {
         Column(
             Modifier
@@ -298,7 +301,7 @@ internal fun ColumnScope.SpeedSheetContent(state: AudiobookPlayerState, strings:
     Spacer(Modifier.height(18.dp))
     Text(
         formatSpeed(speed),
-        color = BrandOrange,
+        color = DraculaPurple,
         fontFamily = SnProFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 44.sp,
@@ -352,7 +355,7 @@ private fun SkipSilenceLevels(
                 Text(
                     text = label,
                     color = when {
-                        selected && index > 0 -> Color.White
+                        selected && index > 0 -> DraculaBackgroundDeep
                         selected -> Color(0xFF111111)
                         else -> Muted
                     },
@@ -364,7 +367,7 @@ private fun SkipSilenceLevels(
                         .clip(CircleShape)
                         .background(
                             when {
-                                selected && index > 0 -> BrandOrange
+                                selected && index > 0 -> DraculaPurple
                                 selected -> Color.White
                                 else -> Color.White.copy(alpha = 0.08f)
                             },
@@ -495,7 +498,7 @@ private fun ChapterRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // Оранжевая точка — ещё не прослушано; у прослушанных её роль берёт галочка.
                 if (!listened) {
-                    Box(Modifier.size(6.dp).clip(CircleShape).background(BrandOrange))
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(DraculaPurple))
                     Spacer(Modifier.width(6.dp))
                 }
                 Text(subtitle, color = Muted, fontFamily = SnProFamily, fontSize = 11.sp, maxLines = 1)
@@ -503,7 +506,7 @@ private fun ChapterRow(
             if (progress != null) {
                 Spacer(Modifier.height(6.dp))
                 Box(Modifier.fillMaxWidth().height(2.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.14f))) {
-                    Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(2.dp).background(BrandOrange))
+                    Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(2.dp).background(DraculaPurple))
                 }
             }
         }
@@ -513,7 +516,7 @@ private fun ChapterRow(
             Spacer(Modifier.width(8.dp))
         }
         if (isCurrent) {
-            PlayingBars(playing, 18.dp, BrandOrange)
+            PlayingBars(playing, 18.dp, DraculaPurple)
         } else {
             PhIcon(
                 icon = R.drawable.ph_check,
@@ -543,7 +546,7 @@ internal fun ColumnScope.NarrationSheetContent(
     Spacer(Modifier.height(14.dp))
     when {
         model.loading -> Row(verticalAlignment = Alignment.CenterVertically) {
-            CircularProgressIndicator(color = BrandOrange, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+            CircularProgressIndicator(color = DraculaPurple, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(10.dp))
             Text(strings.narrationSearching, color = Muted, fontFamily = SnProFamily, fontSize = 14.sp)
         }
@@ -562,7 +565,7 @@ internal fun ColumnScope.NarrationSheetContent(
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    PhIcon(R.drawable.ph_microphone, 20.dp, if (option.current) BrandOrange else Muted)
+                    PhIcon(R.drawable.ph_microphone, 20.dp, if (option.current) DraculaPurple else Muted)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(option.narrators.ifBlank { "—" }, color = Ink, fontFamily = SnProFamily,
@@ -573,7 +576,7 @@ internal fun ColumnScope.NarrationSheetContent(
                             color = Muted, fontFamily = SnProFamily, fontSize = 12.sp, maxLines = 1,
                         )
                     }
-                    if (option.current) PhIcon(R.drawable.ph_check, 18.dp, BrandOrange)
+                    if (option.current) PhIcon(R.drawable.ph_check, 18.dp, DraculaPurple)
                 }
             }
         }

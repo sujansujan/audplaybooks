@@ -61,7 +61,8 @@ import com.example.myapplication.ui.shared.LocalModernUi
 import com.example.myapplication.ui.shared.back.LocalExteraBackEnabled
 import com.example.myapplication.ui.shared.back.ProvideExteraBack
 import com.example.myapplication.ui.shared.mininotif.MiniNotifHost
-import com.example.myapplication.ui.shared.theme.BrandOrange
+import com.example.myapplication.ui.shared.theme.AlucardBackgroundDeep
+import com.example.myapplication.ui.shared.theme.DraculaBackgroundDeep
 import com.example.myapplication.ui.shared.theme.OneUiTheme
 import com.example.myapplication.ui.shared.theme.SnProFamily
 import com.example.myapplication.ui.shared.theme.iosOverscrollFactory
@@ -200,13 +201,18 @@ class MainActivity : FragmentActivity() {
 
                                 if (bookStack.isEmpty()) {
                                     NavigationBar(
-                                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                                        containerColor = if (useDarkTheme) DraculaBackgroundDeep else AlucardBackgroundDeep,
                                         tonalElevation = 0.dp,
                                     ) {
+                                        val primary = MaterialTheme.colorScheme.primary
+                                        val onPrimary = MaterialTheme.colorScheme.onPrimary
+                                        val muted = MaterialTheme.colorScheme.onSurfaceVariant
                                         val itemColors = NavigationBarItemDefaults.colors(
-                                            selectedIconColor = BrandOrange,
-                                            selectedTextColor = BrandOrange,
-                                            indicatorColor = BrandOrange.copy(alpha = 0.14f),
+                                            selectedIconColor = primary,
+                                            selectedTextColor = primary,
+                                            unselectedIconColor = muted,
+                                            unselectedTextColor = muted,
+                                            indicatorColor = primary.copy(alpha = 0.18f),
                                         )
                                         NavigationBarItem(
                                             selected = selectedTab == HomeTab.LIBRARY,
@@ -229,7 +235,7 @@ class MainActivity : FragmentActivity() {
                                                 BadgedBox(
                                                     badge = {
                                                         if (activeDownloads > 0) {
-                                                            Badge(containerColor = BrandOrange, contentColor = Color.White) {
+                                                            Badge(containerColor = primary, contentColor = onPrimary) {
                                                                 Text("$activeDownloads")
                                                             }
                                                         }

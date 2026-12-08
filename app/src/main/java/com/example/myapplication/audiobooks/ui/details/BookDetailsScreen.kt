@@ -81,9 +81,11 @@ import com.example.myapplication.ui.details.ActionButton
 import com.example.myapplication.ui.details.DetailFact
 import com.example.myapplication.ui.details.DetailFactGrid
 import com.example.myapplication.ui.shared.mininotif.MiniNotif
-import com.example.myapplication.ui.shared.theme.BrandOrange
 import com.example.myapplication.ui.shared.theme.IosDesign
 import com.example.myapplication.ui.shared.theme.SnProFamily
+import com.example.myapplication.ui.shared.theme.appSecondary
+import com.example.myapplication.ui.shared.theme.appSuccess
+import com.example.myapplication.ui.shared.theme.appTertiary
 import com.example.myapplication.ui.shared.theme.isAppInDarkTheme
 import com.phnem.vetro.R
 import org.koin.androidx.compose.koinViewModel
@@ -189,13 +191,13 @@ fun BookDetailsScreen(
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(if (active) BrandOrange else IosDesign.groupRowBackground(isDark))
+                                .background(if (active) MaterialTheme.colorScheme.primary else IosDesign.groupRowBackground(isDark))
                                 .clickable { selectedTab = idx }
                                 .padding(horizontal = 14.dp, vertical = 7.dp),
                         ) {
                             Text(
                                 text = label,
-                                color = if (active) Color.White else onBg,
+                                color = if (active) MaterialTheme.colorScheme.onPrimary else onBg,
                                 fontFamily = SnProFamily,
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                                 fontSize = 13.sp,
@@ -330,15 +332,16 @@ private fun InfoPage(
                 val sourceLabel = if (state.source == LOCAL_SOURCE_ID) strings.localSource else state.sourceName
                 if (sourceLabel.isNotBlank()) {
                     val isAbb = state.source == "audiobookbay"
+                    val cyan = appTertiary(isDark)
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(8.dp))
-                            .background(if (isAbb) BrandOrange.copy(alpha = 0.16f) else IosDesign.groupRowBackground(isDark))
+                            .background(if (isAbb) cyan.copy(alpha = 0.16f) else IosDesign.groupRowBackground(isDark))
                             .padding(horizontal = 8.dp, vertical = 4.dp),
                     ) {
                         Text(
                             text = sourceLabel,
-                            color = if (isAbb) BrandOrange else muted,
+                            color = if (isAbb) cyan else muted,
                             fontFamily = SnProFamily,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 11.sp,
@@ -355,8 +358,8 @@ private fun InfoPage(
             ActionButton(
                 label = if (resume) strings.resume else strings.listen,
                 icon = ImageVector.vectorResource(R.drawable.ph_play_fill),
-                bg = BrandOrange,
-                fg = Color.White,
+                bg = MaterialTheme.colorScheme.primary,
+                fg = MaterialTheme.colorScheme.onPrimary,
                 onClick = onListen,
                 modifier = Modifier.weight(1f),
             )
@@ -364,8 +367,8 @@ private fun InfoPage(
                 ActionButton(
                     label = strings.chapters,
                     icon = ImageVector.vectorResource(R.drawable.ph_list_dashes),
-                    bg = if (isDark) Color.White else Color.Black,
-                    fg = if (isDark) Color.Black else Color.White,
+                    bg = MaterialTheme.colorScheme.surfaceVariant,
+                    fg = MaterialTheme.colorScheme.onSurface,
                     onClick = onChapters,
                     modifier = Modifier.weight(1f),
                 )
@@ -398,7 +401,7 @@ private fun InfoPage(
             LinearProgressIndicator(
                 progress = { (progress.globalMs.toFloat() / total).coerceIn(0f, 1f) },
                 modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
-                color = BrandOrange,
+                color = MaterialTheme.colorScheme.primary,
                 trackColor = onBg.copy(alpha = 0.12f),
             )
             Spacer(Modifier.height(6.dp))
@@ -491,7 +494,7 @@ private fun InfoPage(
                 StatusLine(strings.loadFailed)
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    strings.retry, color = BrandOrange, fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold,
+                    strings.retry, color = MaterialTheme.colorScheme.primary, fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.clickable(onClick = onRetry),
                 )
             }
@@ -587,7 +590,7 @@ private fun ChaptersPage(
                     Spacer(Modifier.height(3.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         if (!listened) {
-                            Box(Modifier.size(6.dp).clip(CircleShape).background(BrandOrange))
+                            Box(Modifier.size(6.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
                             Spacer(Modifier.width(6.dp))
                         }
                         Text(
@@ -597,7 +600,7 @@ private fun ChaptersPage(
                     }
                 }
                 if (isCurrent) {
-                    PlayingBars(playing, 18.dp, BrandOrange)
+                    PlayingBars(playing, 18.dp, MaterialTheme.colorScheme.primary)
                 } else {
                     Icon(
                         painter = painterResource(if (listened) R.drawable.ph_check else R.drawable.ph_play_fill),
@@ -644,18 +647,19 @@ private fun BookCoverImage(url: String?, title: String, modifier: Modifier, isDa
 
 @Composable
 private fun FavoriteCircle(favorite: Boolean, isDark: Boolean, description: String, onClick: () -> Unit) {
+    val pink = appSecondary(isDark)
     Box(
         Modifier
             .size(52.dp)
             .clip(CircleShape)
-            .background(if (favorite) BrandOrange else if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f))
+            .background(if (favorite) pink else if (isDark) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant)
             .clickable(onClickLabel = description, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             painter = painterResource(if (favorite) R.drawable.ph_heart_fill else R.drawable.ph_heart),
             contentDescription = description,
-            tint = if (favorite) Color.White else BrandOrange,
+            tint = if (favorite) MaterialTheme.colorScheme.onSecondary else pink,
             modifier = Modifier.size(24.dp),
         )
     }
@@ -663,22 +667,24 @@ private fun FavoriteCircle(favorite: Boolean, isDark: Boolean, description: Stri
 
 @Composable
 private fun NarrationChip(text: String, selected: Boolean, isDark: Boolean, onClick: () -> Unit) {
+    val primary = MaterialTheme.colorScheme.primary
+    val onPrimary = MaterialTheme.colorScheme.onPrimary
     Row(
         Modifier
             .clip(CircleShape)
-            .background(if (selected) BrandOrange else if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f))
+            .background(if (selected) primary else if (isDark) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant)
             .clickable(onClick = onClick)
             .padding(start = 10.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
             painterResource(R.drawable.ph_microphone), null,
-            tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+            tint = if (selected) onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(16.dp),
         )
         Spacer(Modifier.width(6.dp))
         Text(
-            text, color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant, fontFamily = SnProFamily,
+            text, color = if (selected) onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, fontFamily = SnProFamily,
             fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1,
         )
     }
@@ -688,7 +694,7 @@ private fun NarrationChip(text: String, selected: Boolean, isDark: Boolean, onCl
 private fun StatusLine(text: String, spinner: Boolean = false) {
     Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         if (spinner) {
-            CircularProgressIndicator(color = BrandOrange, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(10.dp))
         }
         Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, fontFamily = SnProFamily, fontSize = 14.sp)
@@ -707,6 +713,9 @@ private fun SequentialDownloadCard(
     onDelete: () -> Unit,
 ) {
     val bg = IosDesign.groupRowBackground(isDark)
+    val primary = MaterialTheme.colorScheme.primary
+    val onPrimary = MaterialTheme.colorScheme.onPrimary
+    val success = appSuccess(isDark)
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -718,7 +727,7 @@ private fun SequentialDownloadCard(
         when (dl.status) {
             DownloadStatus.IDLE, DownloadStatus.FAILED -> {
                 Text(
-                    text = "Sequential Download",
+                    text = "Sequential Download & Stream",
                     color = onBg,
                     fontFamily = SnProFamily,
                     fontWeight = FontWeight.SemiBold,
@@ -726,19 +735,18 @@ private fun SequentialDownloadCard(
                 )
                 Text(
                     text = dl.error?.let { "Last attempt failed: $it" }
-                        ?: "Saves sequentially into your shared folder so you can tap Listen right away.",
+                        ?: "Tapping Listen automatically downloads & streams sequentially to your shared folder (full book on Wi-Fi, 100 MB rolling buffer on cellular). Tap below to pin the full book offline.",
                     color = muted,
                     fontFamily = SnProFamily,
                     fontSize = 12.sp,
                 )
                 Button(
                     onClick = onStart,
-                    colors = ButtonDefaults.buttonColors(containerColor = BrandOrange),
+                    colors = ButtonDefaults.buttonColors(containerColor = primary, contentColor = onPrimary),
                     shape = CircleShape,
                 ) {
                     Text(
-                        text = if (dl.status == DownloadStatus.FAILED) "Retry Download" else "Download to Phone",
-                        color = Color.White,
+                        text = if (dl.status == DownloadStatus.FAILED) "Retry Download" else "Download Full Book",
                         fontFamily = SnProFamily,
                         fontWeight = FontWeight.SemiBold,
                     )
@@ -746,9 +754,9 @@ private fun SequentialDownloadCard(
             }
             DownloadStatus.CONNECTING -> {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    CircularProgressIndicator(color = BrandOrange, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                    CircularProgressIndicator(color = primary, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
                     Text(
-                        text = "Connecting to peers…",
+                        text = "Connecting & preparing stream…",
                         color = onBg,
                         fontFamily = SnProFamily,
                         fontWeight = FontWeight.Medium,
@@ -774,12 +782,12 @@ private fun SequentialDownloadCard(
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(Color(0xFF2E7D32).copy(alpha = 0.18f))
+                                .background(success.copy(alpha = 0.16f))
                                 .padding(horizontal = 8.dp, vertical = 3.dp),
                         ) {
                             Text(
                                 text = "Ready to stream",
-                                color = if (isDark) Color(0xFF81C784) else Color(0xFF1B5E20),
+                                color = success,
                                 fontFamily = SnProFamily,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 11.sp,
@@ -790,7 +798,7 @@ private fun SequentialDownloadCard(
                 LinearProgressIndicator(
                     progress = { dl.progress.coerceIn(0f, 1f) },
                     modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
-                    color = BrandOrange,
+                    color = primary,
                     trackColor = onBg.copy(alpha = 0.12f),
                 )
                 val sizeLine = buildString {
@@ -823,16 +831,16 @@ private fun SequentialDownloadCard(
                 LinearProgressIndicator(
                     progress = { dl.progress.coerceIn(0f, 1f) },
                     modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
-                    color = BrandOrange.copy(alpha = 0.6f),
+                    color = primary.copy(alpha = 0.6f),
                     trackColor = onBg.copy(alpha = 0.12f),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = onResume,
-                        colors = ButtonDefaults.buttonColors(containerColor = BrandOrange),
+                        colors = ButtonDefaults.buttonColors(containerColor = primary, contentColor = onPrimary),
                         shape = CircleShape,
                     ) {
-                        Text("Resume", color = Color.White, fontFamily = SnProFamily, fontSize = 13.sp)
+                        Text("Resume", fontFamily = SnProFamily, fontSize = 13.sp)
                     }
                     OutlinedButton(onClick = onDelete, shape = CircleShape) {
                         Text("Delete", fontFamily = SnProFamily, fontSize = 13.sp)
@@ -844,7 +852,7 @@ private fun SequentialDownloadCard(
                     Column(Modifier.weight(1f)) {
                         Text(
                             text = if (dl.totalBytes > 0L) "Offline · ${formatDlMb(dl.totalBytes)}" else "Offline · Ready",
-                            color = if (isDark) Color(0xFF81C784) else Color(0xFF1B5E20),
+                            color = success,
                             fontFamily = SnProFamily,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 14.sp,

@@ -25,10 +25,10 @@ object AudiobookPlayerFactory {
         manifestResolver: ManifestResolver,
         torrents: TorrentEngine,
         okHttpClient: OkHttpClient,
-        streamCache: AudiobookStreamCache,
         silence: LeveledSilenceChain,
         feedWatchdog: AudioFeedWatchdog,
         localTrackFile: (VariantId, Int) -> File? = { _, _ -> null },
+        activeHttpTrack: (VariantId, Int) -> ProgressiveTrackHandle? = { _, _ -> null },
     ): ExoPlayer {
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
@@ -50,8 +50,8 @@ object AudiobookPlayerFactory {
                             resolver = manifestResolver,
                             torrents = torrents,
                             okHttpClient = okHttpClient,
-                            streamCache = streamCache,
                             localTrackFile = localTrackFile,
+                            activeHttpTrack = activeHttpTrack,
                         ),
                     ),
             )

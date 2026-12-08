@@ -4,89 +4,105 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 
 // ============================================================
-// Брендовая палитра Vetro: чёрный/белый + оттенки серого + фирменные оранжевый и зелёный.
-// Источник — брендовый color palette sheet:
-//   Branding orange #E85002, Primary #000000, White #F9F9F9,
-//   Gray #646464, Light Gray #A7A7A7, Dark Gray #333333,
-//   Gradient: #000000 → #C10801 → #F16001 → #D9C3AB.
-//   Brand green #34C759 (v3.3.5) — отдельный цвет «успеха».
-// Все смысловые роли (акценты, метрики, рейтинги) выражаются через эти тона.
+// Official Dracula (Dark) & Alucard (Light) Colorways for AudPlayBooks.
 // ============================================================
 
-/** Фирменный оранжевый — главный акцент приложения (#E85002). */
-val BrandOrange = Color(0xFFE85002)
-/** Яркий оранжевый из брендового градиента (#F16001) — второй, «светящийся» акцент. */
-val BrandOrangeBright = Color(0xFFF16001)
-/** Глубокий красный из брендового градиента (#C10801) — destructive / ошибки / низкие оценки. */
-val BrandDeepRed = Color(0xFFC10801)
-/** Фирменный зелёный (#34C759) — второй брендовый цвет, рядом с оранжевым. */
-val BrandGreen = Color(0xFF34C759)
-/** Песочный из хвоста брендового градиента (#D9C3AB). */
-val BrandSand = Color(0xFFD9C3AB)
+// --- Dracula (Dark) ---
+val DraculaBackground = Color(0xFF282A36)
+val DraculaBackgroundDeep = Color(0xFF21222C)
+val DraculaSurface = Color(0xFF313444)
+val DraculaCurrentLine = Color(0xFF44475A)
+val DraculaForeground = Color(0xFFF8F8F2)
+val DraculaComment = Color(0xFF6272A4)
+val DraculaTextSecondary = Color(0xFFA4B0D6)
+val DraculaPurple = Color(0xFFBD93F9)
+val DraculaPink = Color(0xFFFF79C6)
+val DraculaCyan = Color(0xFF8BE9FD)
+val DraculaGreen = Color(0xFF50FA7B)
+val DraculaOrange = Color(0xFFFFB86C)
+val DraculaRed = Color(0xFFFF5555)
+val DraculaYellow = Color(0xFFF1FA8C)
 
-/** Нейтрали брендового листа — для мест, где нужен сам тон, а не роль (фон/текст/рамка). */
-val BrandGray = Color(0xFF646464)
-val BrandLightGray = Color(0xFFA7A7A7)
-val BrandDarkGray = Color(0xFF333333)
+// --- Alucard (Dracula's Official Light Theme) ---
+val AlucardBackground = Color(0xFFFFFBEB)
+val AlucardBackgroundDeep = Color(0xFFF5F0DC)
+val AlucardSurface = Color(0xFFFFFFFF)
+val AlucardSurfaceVariant = Color(0xFFEDE7D5)
+val AlucardSelection = Color(0xFFCFCFDE)
+val AlucardBorder = Color(0xFFDCD6C2)
+val AlucardForeground = Color(0xFF1F1F1F)
+val AlucardComment = Color(0xFF6C664B)
+val AlucardPurple = Color(0xFF644AC9)
+val AlucardPink = Color(0xFFA3144D)
+val AlucardCyan = Color(0xFF036A96)
+val AlucardGreen = Color(0xFF14710A)
+val AlucardOrange = Color(0xFFA34D14)
+val AlucardRed = Color(0xFFCB3A2A)
+val AlucardYellow = Color(0xFF846E15)
 
-/**
- * «Успех» — один цвет для всех состояний «готово»: просмотрено, скачано, подтверждено. Раньше
- * их было три разных зелёных (#20C997, #34C759, #4CAF50).
- */
-val StatusSuccess = BrandGreen
-/** Тёплый песочный из хвоста градиента (#D9C3AB) — мягкий тёплый акцент. */
-val BrandTan = BrandOrange
+fun appPrimary(isDark: Boolean): Color = if (isDark) DraculaPurple else AlucardPurple
+fun appOnPrimary(isDark: Boolean): Color = if (isDark) DraculaBackgroundDeep else AlucardBackground
+fun appSecondary(isDark: Boolean): Color = if (isDark) DraculaPink else AlucardPink
+fun appTertiary(isDark: Boolean): Color = if (isDark) DraculaCyan else AlucardCyan
+fun appSuccess(isDark: Boolean): Color = if (isDark) DraculaGreen else AlucardGreen
+fun appWarning(isDark: Boolean): Color = if (isDark) DraculaOrange else AlucardOrange
+fun appError(isDark: Boolean): Color = if (isDark) DraculaRed else AlucardRed
+fun appGold(isDark: Boolean): Color = if (isDark) DraculaYellow else AlucardYellow
 
+// --- Legacy semantic token aliases mapped cleanly to Dracula / Alucard ---
+val BrandOrange = DraculaPurple
+val BrandOrangeBright = DraculaPink
+val BrandDeepRed = DraculaRed
+val BrandGreen = DraculaGreen
+val BrandSand = DraculaCyan
 
-/** Акценты плиток настроек — оттенки одной тёплой монохромной гаммы. */
-/** Язык — фирменный оранжевый для слайдера */
-val SettingsAccentLangDarkBlue = BrandOrange
-/** Тема — яркий оранжевый акцент слайдера */
-val SettingsAccentThemeDarkGreen = BrandOrangeBright
-val SettingsAccentCloudLightBlue = BrandTan
-/** Контент — приглушённая обожжённая глина */
-val SettingsAccentContentOrange = BrandOrange
-val SettingsAccentContactLightGreen = BrandLightGray
-/** Акцент плитки доната (кофейный / тёплый) */
-val SettingsAccentDonationCoffee = BrandOrange
+val BrandGray = AlucardComment
+val BrandLightGray = DraculaTextSecondary
+val BrandDarkGray = DraculaCurrentLine
 
-// M3 Accent — тёплый тонально-оранжевый контейнер (заменил mauve),
-// как у FilledTonalButton / secondaryContainer
-val AccentMauveDark = BrandOrange
-val AccentOnMauveDark = Color(0xFFFFD9C4)
-val AccentMauveLight = Color(0xFFFFDCC7)
-val AccentOnMauveLight = Color(0xFF3A1800)
+val StatusSuccess = DraculaGreen
+val BrandTan = DraculaCyan
 
-// Рейтинг: от глухого серого (плохо) через глубокий красный к яркому оранжевому
-// и песочному — луминансная лестница вдоль брендового градиента.
-val RateColor1 = BrandGray // Gray — слабо
-val RateColor2 = BrandDeepRed // Deep red
-val RateColor3 = BrandOrange // Branding orange
-val RateColor4 = Color(0xFFFF8A3D) // Light orange
-val RateColor5 = BrandOrange // Tan — вершина градиента
+val SettingsAccentLangDarkBlue = DraculaPurple
+val SettingsAccentThemeDarkGreen = DraculaCyan
+val SettingsAccentCloudLightBlue = DraculaCyan
+val SettingsAccentContentOrange = DraculaPurple
+val SettingsAccentContactLightGreen = DraculaTextSecondary
+val SettingsAccentDonationCoffee = DraculaPink
+
+val AccentMauveDark = DraculaPurple
+val AccentOnMauveDark = DraculaBackgroundDeep
+val AccentMauveLight = AlucardSelection
+val AccentOnMauveLight = AlucardForeground
+
+val RateColor1 = AlucardComment
+val RateColor2 = DraculaRed
+val RateColor3 = DraculaOrange
+val RateColor4 = DraculaCyan
+val RateColor5 = DraculaPurple
 
 val RateColorEmpty = Color(0xFFE0E0E0)
-val EpisodesColor = BrandOrangeBright
-val TimeColor = BrandLightGray
-val RatingColor = BrandOrange
-val RankColor = BrandTan
+val EpisodesColor = DraculaPink
+val TimeColor = DraculaTextSecondary
+val RatingColor = DraculaPurple
+val RankColor = DraculaCyan
 
-/** Тёмная тема: чистый чёрный базовый фон + нейтральные серые ступени. */
-val DarkBackground = Color.Black
-val DarkSurface = Color(0xFF262626)
-val DarkSurfaceVariant = BrandDarkGray
-val DarkTextPrimary = Color(0xFFF9F9F9)
-val DarkTextSecondary = BrandLightGray
-val DarkBorder = Color.White.copy(alpha = 0.08f)
-/** Нейтральная «чистая» светлая палитра (без тёплого крема). */
-val LightBackground = Color(0xFFF9F9F9)
-val LightSurface = Color.White
-val LightSurfaceVariant = Color(0xFFF0F0F0)
-val LightTextPrimary = Color(0xFF1A1A1A)
-val LightTextSecondary = BrandGray
-val LightBorder = Color(0xFFE2E2E2)
+/** Dark surfaces (Dracula) */
+val DarkBackground = DraculaBackground
+val DarkSurface = DraculaSurface
+val DarkSurfaceVariant = DraculaCurrentLine
+val DarkTextPrimary = DraculaForeground
+val DarkTextSecondary = DraculaTextSecondary
+val DarkBorder = DraculaCurrentLine
 
-/** Пастельная подложка иконки + tint с достаточным контрастом на светлой теме. */
+/** Light surfaces (Alucard) */
+val LightBackground = AlucardBackground
+val LightSurface = AlucardSurface
+val LightSurfaceVariant = AlucardSurfaceVariant
+val LightTextPrimary = AlucardForeground
+val LightTextSecondary = AlucardComment
+val LightBorder = AlucardBorder
+
 data class IconWellColors(
     val background: Color,
     val tint: Color,
@@ -103,12 +119,12 @@ private fun Color.relativeLuminance(): Float {
 }
 
 fun iconWellColorsLight(accent: Color): IconWellColors {
-    val background = lerp(Color.White, accent, 0.18f)
+    val background = lerp(AlucardSurface, accent, 0.16f)
     val lum = accent.relativeLuminance()
     val tint = when {
-        lum > 0.62f -> lerp(accent, Color(0xFF1A1A1C), 0.62f)
-        lum > 0.38f -> lerp(accent, Color(0xFF1A1A1C), 0.42f)
-        else -> lerp(accent, Color(0xFF1A1A1C), 0.22f)
+        lum > 0.62f -> lerp(accent, AlucardForeground, 0.62f)
+        lum > 0.38f -> lerp(accent, AlucardForeground, 0.42f)
+        else -> lerp(accent, AlucardForeground, 0.22f)
     }
     return IconWellColors(background = background, tint = tint)
 }
@@ -120,7 +136,6 @@ fun settingsIconWellColors(isDark: Boolean, accent: Color): IconWellColors =
         iconWellColorsLight(accent)
     }
 
-/** Цвет по 10-балльному рейтингу: пять ступеней вдоль брендового градиента. */
 fun getRatingColor(rating: Float): Color = when {
     rating <= 0f -> Color.Gray
     rating <= 2f -> RateColor1

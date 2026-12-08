@@ -2,7 +2,6 @@ package com.example.myapplication.audiobooks.playback
 
 import android.media.audiofx.LoudnessEnhancer
 import com.example.myapplication.audiobooks.playback.AudiobookDownloadManager
-import com.example.myapplication.audiobooks.playback.AudiobookStreamCache
 import com.example.myapplication.utils.runSuspendCatching
 import okhttp3.OkHttpClient
 import android.app.PendingIntent
@@ -60,12 +59,8 @@ class AudiobookPlaybackService : MediaLibraryService() {
     private val chain: NarrationChain by inject()
     private val repository: AudiobookRepository by inject()
     private val okHttpClient: OkHttpClient by inject()
-    private val streamCache: AudiobookStreamCache by inject()
     private val torrents: com.example.myapplication.audiobooks.torrent.TorrentEngine by inject()
     private val downloadManager: AudiobookDownloadManager by inject()
-    private val streamPrefetcher by lazy {
-        AudiobookStreamPrefetcher(this, manifestResolver, okHttpClient, streamCache)
-    }
     /** Каталог для Android Auto: «Продолжить» и «Библиотека», запуск книги по идентификатору. */
     private val browseTree by lazy {
         AudiobookBrowseTree(repository, chain) { false }
@@ -239,10 +234,10 @@ class AudiobookPlaybackService : MediaLibraryService() {
             manifestResolver = manifestResolver,
             torrents = torrents,
             okHttpClient = okHttpClient,
-            streamCache = streamCache,
             silence = silence,
             feedWatchdog = feedWatchdog,
             localTrackFile = { variant, index -> downloadManager.localTrackFile(variant, index) },
+            activeHttpTrack = { variant, index -> downloadManager.activeHttpTrack(variant, index) },
         )
         player.addAnalyticsListener(object : AnalyticsListener {
             override fun onAudioUnderrun(
@@ -435,8 +430,6 @@ class AudiobookPlaybackService : MediaLibraryService() {
         handler.removeCallbacks(refreshPrefetch)
         if (::player.isInitialized && player.currentMediaItem != null) {
             handler.post(refreshPrefetch)
-        } else {
-            streamPrefetcher.stop()
         }
     }
 
@@ -444,17 +437,12 @@ class AudiobookPlaybackService : MediaLibraryService() {
         if (!::player.isInitialized) return
         torrents.refreshActiveWindows()
         val item = player.currentMediaItem
-        val ref = item?.localConfiguration?.uri?.toString()?.let(TrackUriCodec::decode)
-        if (ref == null) {
-            streamPrefetcher.stop()
-            return
-        }
-        streamPrefetcher.update(
-            variant = ref.variant,
-            currentTrackIndex = player.currentMediaItemIndex.coerceAtLeast(0),
-            trackCount = player.mediaItemCount.coerceAtLeast(0),
-            currentPositionMs = player.currentPosition.coerceAtLeast(0L),
-            currentDurationMs = player.duration.takeIf { it > 0L } ?: 0L,
+        val ref = item?.localConfiguration?.uri?.toString()?.let(TrackUriCodec::decode) ?: return
+        downloadManager.onPlaybackProgress(
+            variantId = ref.variant,
+            trackIndex = player.currentMediaItemIndex.coerceAtLeast(0),
+            positionMs = player.currentPosition.coerceAtLeast(0L),
+            durationMs = player.duration.takeIf { it > 0L } ?: 0L,
         )
     }
 
@@ -463,7 +451,6 @@ class AudiobookPlaybackService : MediaLibraryService() {
         handler.removeCallbacks(savePosition)
         handler.removeCallbacks(updateChapter)
         handler.removeCallbacks(refreshPrefetch)
-        streamPrefetcher.release()
         chapterLoadJob?.cancel()
         favoriteJob?.cancel()
         sleepTimer.cancel()

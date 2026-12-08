@@ -62,9 +62,9 @@ import com.example.myapplication.audiobooks.playback.BookDownloadState
 import com.example.myapplication.audiobooks.playback.DownloadStatus
 import com.example.myapplication.network.AppLanguage
 import com.example.myapplication.ui.shared.mininotif.MiniNotif
-import com.example.myapplication.ui.shared.theme.BrandOrange
 import com.example.myapplication.ui.shared.theme.IosDesign
 import com.example.myapplication.ui.shared.theme.SnProFamily
+import com.example.myapplication.ui.shared.theme.appSuccess
 import com.example.myapplication.ui.shared.theme.isAppInDarkTheme
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
@@ -236,16 +236,18 @@ fun BooksHomeScreen(
                     ) {
                         LibraryFilter.entries.forEach { entry ->
                             val selected = entry == filter
+                            val primary = MaterialTheme.colorScheme.primary
+                            val onPrimary = MaterialTheme.colorScheme.onPrimary
                             Box(
                                 modifier = Modifier
                                     .clip(CircleShape)
-                                    .background(if (selected) BrandOrange else IosDesign.groupRowBackground(isDark))
+                                    .background(if (selected) primary else IosDesign.groupRowBackground(isDark))
                                     .clickable { filter = entry }
                                     .padding(horizontal = 14.dp, vertical = 7.dp),
                             ) {
                                 Text(
                                     text = entry.label,
-                                    color = if (selected) Color.White else ink,
+                                    color = if (selected) onPrimary else ink,
                                     fontFamily = SnProFamily,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                     fontSize = 13.sp,
@@ -299,10 +301,13 @@ fun BooksHomeScreen(
                             if (onOpenSearch != null) {
                                 Button(
                                     onClick = onOpenSearch,
-                                    colors = ButtonDefaults.buttonColors(containerColor = BrandOrange),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.primary,
+                                        contentColor = MaterialTheme.colorScheme.onPrimary,
+                                    ),
                                     shape = CircleShape,
                                 ) {
-                                    Text("Search AudioBookBay", color = Color.White, fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold)
+                                    Text("Search AudioBookBay", fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold)
                                 }
                             }
                             OutlinedButton(
@@ -352,7 +357,7 @@ private fun ContinueBannerCard(
             Column(Modifier.weight(1f)) {
                 Text(
                     text = "CONTINUE LISTENING",
-                    color = BrandOrange,
+                    color = MaterialTheme.colorScheme.primary,
                     fontFamily = SnProFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 10.sp,
@@ -376,18 +381,18 @@ private fun ContinueBannerCard(
                 modifier = Modifier
                     .size(40.dp)
                     .clip(CircleShape)
-                    .background(BrandOrange)
+                    .background(MaterialTheme.colorScheme.primary)
                     .clickable(onClick = onResume),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = "Resume", tint = Color.White, modifier = Modifier.size(22.dp))
+                Icon(Icons.Rounded.PlayArrow, contentDescription = "Resume", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(22.dp))
             }
         }
         if (fraction != null) {
             LinearProgressIndicator(
                 progress = { fraction },
                 modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
-                color = BrandOrange,
+                color = MaterialTheme.colorScheme.primary,
                 trackColor = ink.copy(alpha = 0.1f),
             )
         }
@@ -449,29 +454,30 @@ private fun LibraryBookCard(
                 LinearProgressIndicator(
                     progress = { download.progress.coerceIn(0f, 1f) },
                     modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
-                    color = BrandOrange,
+                    color = MaterialTheme.colorScheme.primary,
                     trackColor = ink.copy(alpha = 0.1f),
                 )
                 Text(
                     text = if (download.status == DownloadStatus.CONNECTING) "Connecting…"
                     else "Downloading ${(download.progress * 100).toInt()}%${if (download.streamReady) " · Ready to stream" else ""}",
-                    color = BrandOrange,
+                    color = MaterialTheme.colorScheme.primary,
                     fontFamily = SnProFamily,
                     fontWeight = FontWeight.Medium,
                     fontSize = 11.sp,
                 )
             } else {
+                val successColor = appSuccess(isDark)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (isOffline) {
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(Color(0xFF2E7D32).copy(alpha = 0.16f))
+                                .background(successColor.copy(alpha = 0.16f))
                                 .padding(horizontal = 6.dp, vertical = 2.dp),
                         ) {
                             Text(
                                 text = "Offline",
-                                color = if (isDark) Color(0xFF81C784) else Color(0xFF1B5E20),
+                                color = successColor,
                                 fontFamily = SnProFamily,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 10.sp,
@@ -495,14 +501,14 @@ private fun LibraryBookCard(
             modifier = Modifier
                 .size(36.dp)
                 .clip(CircleShape)
-                .background(BrandOrange.copy(alpha = 0.16f))
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
                 .clickable(onClick = onPlay),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = Icons.Rounded.PlayArrow,
                 contentDescription = "Listen",
-                tint = BrandOrange,
+                tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(20.dp),
             )
         }
@@ -535,15 +541,17 @@ private fun RoundBarButton(
 
 @Composable
 internal fun OrangeButton(text: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    val primary = MaterialTheme.colorScheme.primary
+    val onPrimary = MaterialTheme.colorScheme.onPrimary
     Box(
         modifier
             .height(40.dp)
             .clip(CircleShape)
-            .background(if (enabled) BrandOrange else BrandOrange.copy(alpha = 0.4f))
+            .background(if (enabled) primary else primary.copy(alpha = 0.4f))
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 20.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, color = Color.White, fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+        Text(text, color = onPrimary, fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
     }
 }

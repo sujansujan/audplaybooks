@@ -115,8 +115,8 @@ internal class AudiobookArtworkLoader(
 
     private companion object {
         const val PLACEHOLDER_SIZE = 512
-        const val BRAND_ORANGE = 0xFFE85002.toInt()
-        const val BRAND_DARK = 0xFF121212.toInt()
+        const val BRAND_ORANGE = 0xFFBD93F9.toInt()
+        const val BRAND_DARK = 0xFF282A36.toInt()
     }
 }
 

@@ -47,44 +47,66 @@ fun OneUiTheme(
 ) {
     val colors = if (darkTheme) {
         darkColorScheme(
-            background = DarkBackground,
-            surface = DarkSurface,
-            surfaceVariant = DarkSurfaceVariant,
-            primary = BrandOrange,
-            onPrimary = Color.White,
-            onBackground = DarkTextPrimary,
-            onSurface = DarkTextPrimary,
-            secondary = DarkTextSecondary,
-            outline = DarkBorder,
-            error = BrandDeepRed,
-            surfaceContainer = DarkSurfaceVariant
+            primary = DraculaPurple,
+            onPrimary = DraculaBackgroundDeep,
+            primaryContainer = DraculaCurrentLine,
+            onPrimaryContainer = DraculaForeground,
+            secondary = DraculaPink,
+            onSecondary = DraculaBackgroundDeep,
+            secondaryContainer = DraculaPurple.copy(alpha = 0.18f),
+            onSecondaryContainer = DraculaPurple,
+            tertiary = DraculaCyan,
+            onTertiary = DraculaBackgroundDeep,
+            background = DraculaBackground,
+            onBackground = DraculaForeground,
+            surface = DraculaSurface,
+            onSurface = DraculaForeground,
+            surfaceVariant = DraculaCurrentLine,
+            onSurfaceVariant = DraculaTextSecondary,
+            surfaceContainerLowest = DraculaBackgroundDeep,
+            surfaceContainerLow = DraculaBackground,
+            surfaceContainer = DraculaSurface,
+            surfaceContainerHigh = DraculaCurrentLine,
+            surfaceContainerHighest = DraculaCurrentLine,
+            outline = DraculaCurrentLine,
+            outlineVariant = DraculaComment.copy(alpha = 0.5f),
+            error = DraculaRed,
+            onError = DraculaBackgroundDeep,
         )
     } else {
         lightColorScheme(
-            background = LightBackground,
-            surface = LightSurface,
-            surfaceVariant = LightSurfaceVariant,
-            primary = BrandOrange,
-            onPrimary = Color.White,
-            onBackground = LightTextPrimary,
-            onSurface = LightTextPrimary,
-            onSurfaceVariant = LightTextSecondary,
-            secondary = LightTextSecondary,
-            secondaryContainer = BrandOrange.copy(alpha = 0.12f),
-            onSecondaryContainer = BrandOrange,
-            outline = LightBorder,
-            error = BrandDeepRed,
-            surfaceContainer = LightSurface,
-            surfaceContainerLow = LightSurface,
-            surfaceContainerHigh = LightSurfaceVariant,
-            surfaceContainerHighest = LightSurfaceVariant
+            primary = AlucardPurple,
+            onPrimary = AlucardBackground,
+            primaryContainer = AlucardSelection,
+            onPrimaryContainer = AlucardForeground,
+            secondary = AlucardPink,
+            onSecondary = AlucardBackground,
+            secondaryContainer = AlucardPurple.copy(alpha = 0.14f),
+            onSecondaryContainer = AlucardPurple,
+            tertiary = AlucardCyan,
+            onTertiary = AlucardBackground,
+            background = AlucardBackground,
+            onBackground = AlucardForeground,
+            surface = AlucardSurface,
+            onSurface = AlucardForeground,
+            surfaceVariant = AlucardSurfaceVariant,
+            onSurfaceVariant = AlucardComment,
+            surfaceContainerLowest = AlucardSurface,
+            surfaceContainerLow = AlucardBackground,
+            surfaceContainer = AlucardBackgroundDeep,
+            surfaceContainerHigh = AlucardSurfaceVariant,
+            surfaceContainerHighest = AlucardSelection,
+            outline = AlucardBorder,
+            outlineVariant = AlucardBorder.copy(alpha = 0.7f),
+            error = AlucardRed,
+            onError = AlucardBackground,
         )
     }
 
     val rippleConfiguration = if (darkTheme) {
-        RippleConfiguration(color = Color.White.copy(alpha = 0.14f))
+        RippleConfiguration(color = DraculaPurple.copy(alpha = 0.16f))
     } else {
-        RippleConfiguration(color = colors.primary.copy(alpha = 0.10f))
+        RippleConfiguration(color = AlucardPurple.copy(alpha = 0.12f))
     }
 
     MaterialTheme(

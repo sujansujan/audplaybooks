@@ -119,7 +119,14 @@ import com.example.myapplication.audiobooks.playback.AudiobookPlaybackService
 import com.example.myapplication.audiobooks.playback.AudiobookSessionCommands
 import com.example.myapplication.audiobooks.data.AudiobookRepository.Companion.normalize
 import com.example.myapplication.network.AppLanguage
-import com.example.myapplication.ui.shared.theme.BrandOrange
+import com.example.myapplication.ui.shared.theme.AlucardBackground
+import com.example.myapplication.ui.shared.theme.AlucardForeground
+import com.example.myapplication.ui.shared.theme.AlucardSurface
+import com.example.myapplication.ui.shared.theme.DraculaBackgroundDeep
+import com.example.myapplication.ui.shared.theme.DraculaForeground
+import com.example.myapplication.ui.shared.theme.DraculaPink
+import com.example.myapplication.ui.shared.theme.DraculaPurple
+import com.example.myapplication.ui.shared.theme.DraculaSurface
 import com.example.myapplication.ui.shared.theme.MotionTokens
 import com.example.myapplication.ui.shared.theme.SnProFamily
 import com.example.myapplication.utils.Haptic
@@ -657,9 +664,9 @@ private fun MiniPlayerContent(
     modifier: Modifier = Modifier,
 ) {
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val surface = if (dark) Color(0xFF1C1C1E) else Color.White
-    val ink = if (dark) Color.White else Color.Black
-    val onInk = if (dark) Color.Black else Color.White
+    val surface = if (dark) DraculaSurface else AlucardSurface
+    val ink = if (dark) DraculaForeground else AlucardForeground
+    val onInk = if (dark) DraculaBackgroundDeep else AlucardBackground
     // Живая «волна»: каждый столбик показывает громкость книги в своей точке вокруг «сейчас» на гладкой
     // кривой, которую AudioLevelMeter достраивает по отсчётам с самого аудиовыхода плеера (слева недавнее,
     // справа то, что прозвучит через миг). Каждый кадр пересчитываются только семь высот; подъём быстрый,
@@ -828,7 +835,7 @@ private fun FullPlayerContent(
                     modifier = Modifier
                         .align(Alignment.CenterVertically)
                         .clip(CircleShape)
-                        .background(BrandOrange)
+                        .background(DraculaPurple)
                         .clickable(enabled = interactive) { onSheet(PlayerSheet.CHAPTERS) }
                         .padding(horizontal = 14.dp, vertical = 8.dp),
                 )
@@ -860,13 +867,13 @@ private fun FullPlayerContent(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     GlassCircleButton(
                         backdrop, if (markedHere) R.drawable.ph_bookmark_simple_fill else R.drawable.ph_bookmark_simple,
-                        strings.addMarker, 52.dp, 22.dp, tint = if (markedHere) BrandOrange else Color.White,
+                        strings.addMarker, 52.dp, 22.dp, tint = if (markedHere) DraculaPurple else Color.White,
                         enabled = interactive, onClick = onAddMarker,
                     )
                     Spacer(Modifier.height(10.dp))
                     GlassCircleButton(
                         backdrop, if (favorite) R.drawable.ph_heart_fill else R.drawable.ph_heart, strings.favorite,
-                        52.dp, 24.dp, tint = if (favorite) BrandOrange else Color.White, enabled = interactive, onClick = onFavorite,
+                        52.dp, 24.dp, tint = if (favorite) DraculaPink else Color.White, enabled = interactive, onClick = onFavorite,
                     )
                 }
             }
@@ -913,15 +920,14 @@ private fun FullPlayerContent(
                 SkipButton(backdrop, R.drawable.ph_arrow_counter_clockwise, "15", strings.back15, interactive) { state.seekBack() }
                 GlassCircleButton(
                     backdrop, if (book.isPlaying) R.drawable.ph_pause_fill else R.drawable.ph_play_fill,
-                    if (book.isPlaying) strings.pause else strings.play, 100.dp, 42.dp, tint = BrandOrange, enabled = interactive,
+                    if (book.isPlaying) strings.pause else strings.play, 100.dp, 42.dp, tint = DraculaPurple, enabled = interactive,
                 ) { state.playPause() }
                 SkipButton(backdrop, R.drawable.ph_arrow_clockwise, "30", strings.forward30, interactive) { state.seekForward() }
             }
             Spacer(Modifier.height(24.dp))
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 PlayerTile(backdrop, strings.speed, interactive, Modifier.weight(1f), onClick = { onSheet(PlayerSheet.SPEED) }) {
-                    // Скорость по умолчанию (1×) — белая, изменённая — оранжевая.
-                    Text(formatSpeed(book.speed), color = if (kotlin.math.abs(book.speed - 1f) > 0.01f) BrandOrange else Color.White,
+                    Text(formatSpeed(book.speed), color = if (kotlin.math.abs(book.speed - 1f) > 0.01f) DraculaPurple else Color.White,
                         fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold, fontSize = 19.sp)
                 }
                 PlayerTile(backdrop, if (pos.count > 1) strings.chapterShort(pos.index + 1, pos.count) else strings.chapters,
@@ -931,7 +937,7 @@ private fun FullPlayerContent(
                 val timerOn = state.sleepRemainingMs >= 0
                 PlayerTile(backdrop, if (timerOn) formatClock(state.sleepRemainingMs) else strings.timer, interactive,
                     Modifier.weight(1f), onClick = { onSheet(PlayerSheet.TIMER) }) {
-                    PhIcon(R.drawable.ph_timer, 24.dp, if (timerOn) BrandOrange else Color.White)
+                    PhIcon(R.drawable.ph_timer, 24.dp, if (timerOn) DraculaPurple else Color.White)
                 }
                 PlayerTile(backdrop, strings.narration, interactive, Modifier.weight(1f), onClick = { onSheet(PlayerSheet.NARRATION) }) {
                     PhIcon(R.drawable.ph_waveform, 24.dp)
@@ -1002,12 +1008,12 @@ private fun SeekBar(
                 val r = CornerRadius(track / 2f)
                 drawRoundRect(Color.White.copy(alpha = 0.2f), Offset(0f, y - track / 2), Size(size.width, track), r)
                 val x = size.width * fraction.coerceIn(0f, 1f)
-                drawRoundRect(BrandOrange, Offset(0f, y - track / 2), Size(x.coerceAtLeast(track), track), r)
+                drawRoundRect(DraculaPurple, Offset(0f, y - track / 2), Size(x.coerceAtLeast(track), track), r)
                 val dot = 3.dp.toPx()
                 markers.forEach { m ->
                     drawCircle(Color.White, radius = dot, center = Offset((size.width * m).coerceIn(dot, size.width - dot), y))
                 }
-                drawCircle(BrandOrange, radius = 9.dp.toPx(), center = Offset(x.coerceIn(9.dp.toPx(), size.width - 9.dp.toPx()), y))
+                drawCircle(DraculaPurple, radius = 9.dp.toPx(), center = Offset(x.coerceIn(9.dp.toPx(), size.width - 9.dp.toPx()), y))
             },
     )
 }

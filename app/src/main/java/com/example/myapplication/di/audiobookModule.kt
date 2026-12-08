@@ -36,7 +36,6 @@ import com.example.myapplication.audiobooks.domain.source.ManifestResolver
 import com.example.myapplication.audiobooks.domain.source.OffMainSource
 import com.example.myapplication.audiobooks.playback.AudiobookDownloadManager
 import com.example.myapplication.audiobooks.playback.AudiobookLauncher
-import com.example.myapplication.audiobooks.playback.AudiobookStreamCache
 import com.example.myapplication.audiobooks.playback.NetworkState
 import com.example.myapplication.audiobooks.torrent.AudioBookBaySource
 import com.example.myapplication.audiobooks.torrent.MagnetTorrentSource
@@ -66,7 +65,6 @@ val audiobookModule = module {
         val ctx = androidContext()
         TorrentEngine(ctx, isWifi = { NetworkState.isUnmeteredWifi(ctx) }, storageFolder = get())
     }
-    single { AudiobookStreamCache(androidContext()) }
     single { AudiobookMarkerStore(get()) }
     single { TorrentReleaseCache(androidContext()) }
     single { MagnetTorrentSource(site(get()), get(), get()) }
@@ -167,8 +165,11 @@ val audiobookModule = module {
     }
 
     single { AudiobookPlayerState() }
-    single { AudiobookDownloadManager(androidContext(), get(), get(), get(), get(), get(), get()) }
-    single { AudiobookLauncher(androidContext(), get(named(AUDIOBOOK_SOURCES)), get(), get(), get(), get(), get()) }
+    single {
+        val ctx = androidContext()
+        AudiobookDownloadManager(ctx, get(), get(), get(), get(), get(), get(), isWifi = { NetworkState.isUnmeteredWifi(ctx) })
+    }
+    single { AudiobookLauncher(androidContext(), get(named(AUDIOBOOK_SOURCES)), get(), get(), get(), get(), get(), downloadManager = get()) }
     single {
         LocalLibraryImporter(
             local = get(),

@@ -72,9 +72,11 @@ import com.example.myapplication.audiobooks.playback.AudiobookLauncher
 import com.example.myapplication.audiobooks.playback.BookDownloadState
 import com.example.myapplication.audiobooks.playback.DownloadStatus
 import com.example.myapplication.ui.shared.mininotif.MiniNotif
-import com.example.myapplication.ui.shared.theme.BrandOrange
 import com.example.myapplication.ui.shared.theme.IosDesign
 import com.example.myapplication.ui.shared.theme.SnProFamily
+import com.example.myapplication.ui.shared.theme.appError
+import com.example.myapplication.ui.shared.theme.appSuccess
+import com.example.myapplication.ui.shared.theme.appWarning
 import com.example.myapplication.ui.shared.theme.isAppInDarkTheme
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
@@ -226,14 +228,16 @@ fun DownloadsScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val successColor = appSuccess(isDark)
+                        val warnColor = appWarning(isDark)
                         Icon(
                             imageVector = Icons.Rounded.FolderOpen,
                             contentDescription = null,
-                            tint = BrandOrange,
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(20.dp),
                         )
                         Text(
-                            text = "Shared Download & Cache Folder",
+                            text = "Shared Download Folder",
                             color = ink,
                             fontFamily = SnProFamily,
                             fontWeight = FontWeight.SemiBold,
@@ -244,14 +248,13 @@ fun DownloadsScreen(
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .background(
-                                    if (isShared) Color(0xFF2E7D32).copy(alpha = 0.16f)
-                                    else BrandOrange.copy(alpha = 0.16f),
+                                    (if (isShared) successColor else warnColor).copy(alpha = 0.16f),
                                 )
                                 .padding(horizontal = 8.dp, vertical = 3.dp),
                         ) {
                             Text(
                                 text = if (isShared) "Shared · usable by other apps" else "App-only",
-                                color = if (isShared) (if (isDark) Color(0xFF81C784) else Color(0xFF1B5E20)) else BrandOrange,
+                                color = if (isShared) successColor else warnColor,
                                 fontFamily = SnProFamily,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 11.sp,
@@ -278,10 +281,13 @@ fun DownloadsScreen(
                                         context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
                                     }
                                 },
-                                colors = ButtonDefaults.buttonColors(containerColor = BrandOrange),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.primary,
+                                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                                ),
                                 shape = CircleShape,
                             ) {
-                                Text("Grant Storage Access", color = Color.White, fontFamily = SnProFamily, fontSize = 12.sp)
+                                Text("Grant Storage Access", fontFamily = SnProFamily, fontSize = 12.sp)
                             }
                         }
                         OutlinedButton(
@@ -381,10 +387,13 @@ fun DownloadsScreen(
                         )
                         Button(
                             onClick = onOpenSearch,
-                            colors = ButtonDefaults.buttonColors(containerColor = BrandOrange),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary,
+                            ),
                             shape = CircleShape,
                         ) {
-                            Text("Search Audiobooks", color = Color.White, fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold)
+                            Text("Search Audiobooks", fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -450,25 +459,30 @@ private fun DownloadItemCard(
                     modifier = Modifier
                         .size(38.dp)
                         .clip(CircleShape)
-                        .background(BrandOrange)
+                        .background(MaterialTheme.colorScheme.primary)
                         .clickable(onClick = onPlay),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.PlayArrow,
                         contentDescription = "Listen",
-                        tint = Color.White,
+                        tint = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(22.dp),
                     )
                 }
             }
         }
 
+        val primary = MaterialTheme.colorScheme.primary
+        val onPrimary = MaterialTheme.colorScheme.onPrimary
+        val successColor = appSuccess(isDark)
+        val errorColor = appError(isDark)
+
         when (dl.status) {
             DownloadStatus.CONNECTING -> {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CircularProgressIndicator(color = BrandOrange, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                    Text("Connecting to peers…", color = muted, fontFamily = SnProFamily, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    CircularProgressIndicator(color = primary, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                    Text("Connecting & preparing stream…", color = muted, fontFamily = SnProFamily, fontSize = 12.sp, modifier = Modifier.weight(1f))
                     OutlinedButton(onClick = onDelete, shape = CircleShape) {
                         Text("Cancel", fontFamily = SnProFamily, fontSize = 12.sp)
                     }
@@ -478,7 +492,7 @@ private fun DownloadItemCard(
                 LinearProgressIndicator(
                     progress = { dl.progress.coerceIn(0f, 1f) },
                     modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
-                    color = BrandOrange,
+                    color = primary,
                     trackColor = ink.copy(alpha = 0.12f),
                 )
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -493,12 +507,12 @@ private fun DownloadItemCard(
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(Color(0xFF2E7D32).copy(alpha = 0.16f))
+                                .background(successColor.copy(alpha = 0.16f))
                                 .padding(horizontal = 8.dp, vertical = 3.dp),
                         ) {
                             Text(
                                 text = "Ready to stream",
-                                color = if (isDark) Color(0xFF81C784) else Color(0xFF1B5E20),
+                                color = successColor,
                                 fontFamily = SnProFamily,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 11.sp,
@@ -519,7 +533,7 @@ private fun DownloadItemCard(
                 LinearProgressIndicator(
                     progress = { dl.progress.coerceIn(0f, 1f) },
                     modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
-                    color = BrandOrange.copy(alpha = 0.55f),
+                    color = primary.copy(alpha = 0.55f),
                     trackColor = ink.copy(alpha = 0.12f),
                 )
                 Text(
@@ -531,10 +545,10 @@ private fun DownloadItemCard(
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = onResume,
-                        colors = ButtonDefaults.buttonColors(containerColor = BrandOrange),
+                        colors = ButtonDefaults.buttonColors(containerColor = primary, contentColor = onPrimary),
                         shape = CircleShape,
                     ) {
-                        Text("Resume", color = Color.White, fontFamily = SnProFamily, fontSize = 12.sp)
+                        Text("Resume", fontFamily = SnProFamily, fontSize = 12.sp)
                     }
                     OutlinedButton(onClick = onDelete, shape = CircleShape) {
                         Text("Delete", fontFamily = SnProFamily, fontSize = 12.sp)
@@ -544,17 +558,17 @@ private fun DownloadItemCard(
             DownloadStatus.FAILED -> {
                 Text(
                     text = dl.error ?: "Download failed",
-                    color = Color(0xFFD32F2F),
+                    color = errorColor,
                     fontFamily = SnProFamily,
                     fontSize = 12.sp,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = onResume,
-                        colors = ButtonDefaults.buttonColors(containerColor = BrandOrange),
+                        colors = ButtonDefaults.buttonColors(containerColor = primary, contentColor = onPrimary),
                         shape = CircleShape,
                     ) {
-                        Text("Retry", color = Color.White, fontFamily = SnProFamily, fontSize = 12.sp)
+                        Text("Retry", fontFamily = SnProFamily, fontSize = 12.sp)
                     }
                     OutlinedButton(onClick = onDelete, shape = CircleShape) {
                         Text("Delete", fontFamily = SnProFamily, fontSize = 12.sp)
@@ -566,7 +580,7 @@ private fun DownloadItemCard(
                     Column(Modifier.weight(1f)) {
                         Text(
                             text = if (dl.totalBytes > 0L) "Offline · ${formatSizeMb(dl.totalBytes)}" else "Offline · Ready",
-                            color = if (isDark) Color(0xFF81C784) else Color(0xFF1B5E20),
+                            color = successColor,
                             fontFamily = SnProFamily,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 12.sp,

@@ -1,6 +1,7 @@
 package com.example.myapplication.audiobooks.playback
 
 import android.content.Context
+import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import com.example.myapplication.audiobooks.data.AudiobookRepository
 import com.example.myapplication.audiobooks.data.local.AudiobookStorageFolder
@@ -17,6 +18,7 @@ import com.example.myapplication.data.local.JsonMapFileStore
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -84,9 +86,9 @@ data class DownloadedTorrentRecord(
 )
 
 /**
- * Coordinates sequential downloads for both BitTorrent audiobooks (AudioBookBay / PirateBay / magnets)
- * and HTTP audiobook streams directly into [AudiobookStorageFolder] so files are playable locally
- * inside AudPlayBooks and accessible to other audiobook apps.
+ * Unified sequential download-and-stream coordinator for BitTorrent (AudioBookBay / PirateBay / magnets)
+ * and HTTP audiobooks. Writes straight into [AudiobookStorageFolder] so audio is streamable immediately
+ * while downloading and remains locally available to AudPlayBooks and other apps without duplicate caching.
  */
 @UnstableApi
 class AudiobookDownloadManager(
@@ -97,10 +99,22 @@ class AudiobookDownloadManager(
     private val repository: AudiobookRepository,
     private val storageFolder: AudiobookStorageFolder,
     private val releaseCache: TorrentReleaseCache? = null,
+    private val isWifi: () -> Boolean = { true },
 ) {
+    private data class PlaybackCursor(
+        val trackIndex: Int,
+        val positionMs: Long,
+        val durationMs: Long,
+    )
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val jobs = ConcurrentHashMap<String, Job>()
     private val torrentHashes = ConcurrentHashMap<String, String>()
+    private val activeHttpTracks = ConcurrentHashMap<String, ProgressiveTrackHandle>()
+    private val pinnedVariants = ConcurrentHashMap.newKeySet<String>()
+    private val playbackCursor = ConcurrentHashMap<String, PlaybackCursor>()
+    private val windowWake = ConcurrentHashMap<String, AtomicBoolean>()
+
     private val httpStore = JsonMapFileStore(
         File(context.filesDir, "audiobooks/downloaded_http.json"),
         DownloadedHttpBook.serializer(),
@@ -168,6 +182,19 @@ class AudiobookDownloadManager(
         return File(path).takeIf { it.isFile && it.length() > 0L }
     }
 
+    fun activeHttpTrack(variantId: VariantId, trackIndex: Int): ProgressiveTrackHandle? =
+        activeHttpTracks[trackHandleKey(variantId.value, trackIndex)]
+
+    fun onPlaybackProgress(variantId: VariantId, trackIndex: Int, positionMs: Long, durationMs: Long) {
+        val key = variantId.value
+        playbackCursor[key] = PlaybackCursor(
+            trackIndex = trackIndex.coerceAtLeast(0),
+            positionMs = positionMs.coerceAtLeast(0L),
+            durationMs = durationMs.coerceAtLeast(0L),
+        )
+        windowWake[key]?.set(true)
+    }
+
     fun refreshState(variantId: VariantId) {
         val key = variantId.value
         val existing = _downloads.value[key]
@@ -211,30 +238,57 @@ class AudiobookDownloadManager(
         }
     }
 
-    fun startDownload(variantId: VariantId, workId: WorkId) {
+    fun startDownload(variantId: VariantId, workId: WorkId, pinFullBook: Boolean = true) {
         val key = variantId.value
+        if (key.startsWith("local:")) return
+
+        if (pinFullBook) {
+            pinnedVariants.add(key)
+        }
+        windowWake.computeIfAbsent(key) { AtomicBoolean(false) }.set(true)
+
+        if (_downloads.value[key]?.status == DownloadStatus.COMPLETED) {
+            return
+        }
+
+        if (jobs[key]?.isActive == true) {
+            if (pinFullBook) {
+                val hash = torrentHashes[key]
+                if (hash != null) {
+                    torrents.cached(hash)?.let { info ->
+                        val files = info.files()
+                        val audioIndices = (0 until info.numFiles())
+                            .filter { TorrentFiles.isAudio(files.fileName(it)) }
+                            .toSet()
+                        torrents.startSequentialDownload(info, audioIndices, pinFullBook = true)
+                    }
+                }
+            }
+            return
+        }
+
         val sourceId = key.substringBefore(':')
         val itemKey = key.substringAfter(':')
-        jobs[key]?.cancel()
+        val existing = _downloads.value[key]
         setState(
-            BookDownloadState(
-                variantId = key,
+            (existing ?: BookDownloadState(variantId = key)).copy(
                 status = DownloadStatus.CONNECTING,
-                source = sourceId,
-                key = itemKey,
+                error = null,
+                source = existing?.source?.ifBlank { sourceId } ?: sourceId,
+                key = existing?.key?.ifBlank { itemKey } ?: itemKey,
             ),
         )
         jobs[key] = scope.launch {
             try {
                 repository.setInLibrary(workId, true)
                 val meta = repository.localBook(variantId)
-                val title = meta?.title.orEmpty().ifBlank { "Audiobook" }
-                val author = meta?.authors?.joinToString(", ").orEmpty()
-                val coverUrl = meta?.coverUrl
+                val title = meta?.title.orEmpty().ifBlank { existing?.title.orEmpty().ifBlank { "Audiobook" } }
+                val author = meta?.authors?.joinToString(", ").orEmpty().ifBlank { existing?.author.orEmpty() }
+                val coverUrl = meta?.coverUrl ?: existing?.coverUrl
                 setState(
-                    BookDownloadState(
-                        variantId = key,
+                    (existing ?: BookDownloadState(variantId = key)).copy(
                         status = DownloadStatus.CONNECTING,
+                        error = null,
                         title = title,
                         author = author,
                         coverUrl = coverUrl,
@@ -257,7 +311,12 @@ class AudiobookDownloadManager(
                     val audioIndices = (0 until info.numFiles())
                         .filter { TorrentFiles.isAudio(files.fileName(it)) }
                         .toSet()
-                    torrents.startSequentialDownload(info, audioIndices, bookTitle = title)
+                    torrents.startSequentialDownload(
+                        info = info,
+                        audio = audioIndices,
+                        bookTitle = title,
+                        pinFullBook = pinFullBook || (key in pinnedVariants),
+                    )
                     watchTorrentLoop(key, hash, title, author, coverUrl, sourceId, itemKey)
                 } else if (firstUrl.startsWith("http://") || firstUrl.startsWith("https://")) {
                     downloadHttpSequentially(variantId, manifest, title, author, coverUrl, sourceId, itemKey)
@@ -283,6 +342,7 @@ class AudiobookDownloadManager(
                 setState(
                     (prev ?: BookDownloadState(key)).copy(
                         status = DownloadStatus.FAILED,
+                        speedBytesPerSec = 0L,
                         error = e.message ?: "Download failed",
                     ),
                 )
@@ -293,6 +353,7 @@ class AudiobookDownloadManager(
     fun pauseDownload(variantId: VariantId) {
         val key = variantId.value
         jobs.remove(key)?.cancel()
+        cancelActiveHandlesForVariant(key)
         torrentHashes[key]?.let { hash ->
             torrents.pauseTorrent(hash)
             val prev = _downloads.value[key]
@@ -314,6 +375,7 @@ class AudiobookDownloadManager(
 
     fun resumeDownload(variantId: VariantId, workId: WorkId) {
         val key = variantId.value
+        pinnedVariants.add(key)
         val hash = torrentHashes[key]
         if (hash != null && torrents.cached(hash) != null) {
             val prev = _downloads.value[key]
@@ -328,13 +390,17 @@ class AudiobookDownloadManager(
                 bookKey = prev?.key ?: key.substringAfter(':'),
             )
         } else {
-            startDownload(variantId, workId)
+            startDownload(variantId, workId, pinFullBook = true)
         }
     }
 
     fun deleteDownload(variantId: VariantId) {
         val key = variantId.value
         jobs.remove(key)?.cancel()
+        pinnedVariants.remove(key)
+        playbackCursor.remove(key)
+        windowWake.remove(key)
+        cancelActiveHandlesForVariant(key)
         torrentHashes.remove(key)?.let { torrents.deleteTorrent(it) }
         scope.launch {
             httpStore[key]?.folderPath?.let { path ->
@@ -344,6 +410,53 @@ class AudiobookDownloadManager(
             torrentRecordStore.update { it - key }
         }
         _downloads.update { it - key }
+    }
+
+    suspend fun clearAll() {
+        jobs.values.forEach { it.cancel() }
+        jobs.clear()
+        pinnedVariants.clear()
+        playbackCursor.clear()
+        windowWake.clear()
+        activeHttpTracks.values.forEach { it.markCancelled() }
+        activeHttpTracks.clear()
+        torrentHashes.clear()
+        torrents.clearAll()
+        httpStore.ensureLoaded()
+        httpStore.value.values.forEach { entry ->
+            runCatching { File(entry.folderPath).deleteRecursively() }
+        }
+        httpStore.update { emptyMap() }
+        torrentRecordStore.update { emptyMap() }
+        _downloads.value = emptyMap()
+    }
+
+    fun totalStorageBytes(): Long {
+        val sharedRoot = runCatching { storageFolder.currentRoot().canonicalFile }.getOrNull()
+        val seen = HashSet<String>()
+        var total = 0L
+        if (sharedRoot != null && sharedRoot.isDirectory) {
+            sharedRoot.walkTopDown().filter { it.isFile }.forEach { f ->
+                val canon = runCatching { f.canonicalPath }.getOrDefault(f.absolutePath)
+                if (seen.add(canon)) total += f.length()
+            }
+        }
+        val legacyRoot = File(context.filesDir, "audiobooks/torrents")
+        if (legacyRoot.isDirectory) {
+            legacyRoot.walkTopDown().filter { it.isFile && !it.path.contains("/.meta/") }.forEach { f ->
+                val canon = runCatching { f.canonicalPath }.getOrDefault(f.absolutePath)
+                if (seen.add(canon)) total += f.length()
+            }
+        }
+        return total
+    }
+
+    private fun cancelActiveHandlesForVariant(variantKey: String) {
+        val prefix = "$variantKey#"
+        activeHttpTracks.entries.filter { it.key.startsWith(prefix) }.forEach { (handleKey, handle) ->
+            handle.markCancelled()
+            activeHttpTracks.remove(handleKey)
+        }
     }
 
     private fun watchTorrent(
@@ -426,102 +539,187 @@ class AudiobookDownloadManager(
         val tracks = manifest.tracks
         val bookDir = storageFolder.bookDir(title, bookKey)
         val estimatedTotal = tracks.sumOf { it.sizeBytes ?: 0L }
+        httpStore.ensureLoaded()
         val existingRecord = httpStore[key]
         val savedTracks = existingRecord?.tracks.orEmpty().toMutableMap()
 
-        var accumulatedBytes = 0L
-        tracks.forEachIndexed { index, track ->
-            val trackFile = savedTracks[index]?.let(::File)?.takeIf { it.isFile && it.length() > 0L }
-            if (trackFile != null) {
-                accumulatedBytes += trackFile.length()
-                return@forEachIndexed
+        var completedTrackBytes = tracks.indices.sumOf { i ->
+            savedTracks[i]?.let(::File)?.takeIf { it.isFile && it.length() > 0L }?.length() ?: 0L
+        }
+
+        for (index in tracks.indices) {
+            val track = tracks[index]
+            val existingFile = savedTracks[index]?.let(::File)?.takeIf { it.isFile && it.length() > 0L }
+            if (existingFile != null) {
+                continue
             }
 
-            val resolved = resolver.resolve(variantId, index)
-            val ext = extensionOf(resolved.url, track.mimeType)
+            val ext = extensionOf(track.url, track.mimeType)
             val chapterLabel = manifest.chapters.getOrNull(index)?.title
                 ?.let { AudiobookStorageFolder.sanitizeFolderName(it, "Chapter ${index + 1}") }
                 ?: "Chapter ${index + 1}"
             val outName = "%02d - %s.%s".format(index + 1, chapterLabel, ext)
             val outFile = File(bookDir, outName)
             val partFile = File(bookDir, "$outName.part")
+            val handleKey = trackHandleKey(key, index)
+            val trackHandle = ProgressiveTrackHandle(
+                partFile = partFile,
+                finalFile = outFile,
+                initialTotalBytes = track.sizeBytes ?: C.LENGTH_UNSET.toLong(),
+                onReaderNeedsMore = { windowWake.computeIfAbsent(key) { AtomicBoolean(false) }.set(true) },
+            )
+            activeHttpTracks[handleKey] = trackHandle
 
-            val reqBuilder = Request.Builder().url(resolved.url)
-            resolved.headers.forEach { (h, v) -> reqBuilder.header(h, v) }
-            val startAt = if (partFile.isFile) partFile.length() else 0L
-            if (startAt > 0L) reqBuilder.header("Range", "bytes=$startAt-")
+            try {
+                var trackFinished = false
+                while (!trackFinished && scope.isActive) {
+                    val existingPartLen = if (partFile.isFile) partFile.length() else 0L
 
-            val response = okHttpClient.newCall(reqBuilder.build()).execute()
-            response.use { resp ->
-                if (!resp.isSuccessful && resp.code != 206) {
-                    throw IllegalStateException("HTTP ${resp.code} while downloading track ${index + 1}")
-                }
-                val append = resp.code == 206 && startAt > 0L
-                val existingPart = if (append) startAt else 0L
-                val body = resp.body
-                val bodyLen = body.contentLength().takeIf { it > 0L }
-                var writtenForTrack = existingPart
-                val buf = ByteArray(HTTP_BUFFER_BYTES)
-                var lastEmitMs = 0L
-                var windowBytes = 0L
-                var windowStartMs = System.currentTimeMillis()
-                var speedBps = 0L
+                    // Respect Cellular 100 MB rolling buffer when not explicitly pinned or on Wi-Fi.
+                    if (shouldThrottleCellular(key, index, existingPartLen, savedTracks, manifest)) {
+                        val totalDown = completedTrackBytes + existingPartLen
+                        val totalEst = maxOf(estimatedTotal, totalDown)
+                        setState(
+                            BookDownloadState(
+                                variantId = key,
+                                status = DownloadStatus.DOWNLOADING,
+                                downloadedBytes = totalDown,
+                                totalBytes = totalEst,
+                                progress = if (totalEst > 0L) (totalDown.toFloat() / totalEst).coerceIn(0f, 0.99f) else 0f,
+                                speedBytesPerSec = 0L,
+                                streamReady = true,
+                                title = title,
+                                author = author,
+                                coverUrl = coverUrl,
+                                source = source,
+                                key = bookKey,
+                                localPath = bookDir.absolutePath,
+                            ),
+                        )
+                        while (scope.isActive && shouldThrottleCellular(key, index, existingPartLen, savedTracks, manifest)) {
+                            if (windowWake[key]?.getAndSet(false) == true &&
+                                !shouldThrottleCellular(key, index, existingPartLen, savedTracks, manifest)
+                            ) {
+                                break
+                            }
+                            delay(CELLULAR_POLL_MS)
+                        }
+                        continue
+                    }
 
-                FileOutputStream(partFile, append).use { fos ->
-                    body.byteStream().use { input ->
-                        while (scope.isActive) {
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            fos.write(buf, 0, n)
-                            writtenForTrack += n
-                            windowBytes += n
-                            val now = System.currentTimeMillis()
-                            if (now - lastEmitMs >= 400L) {
-                                val dt = (now - windowStartMs).coerceAtLeast(1L)
-                                speedBps = (windowBytes * 1000L) / dt
-                                if (dt >= 2_000L) {
-                                    windowBytes = 0L
-                                    windowStartMs = now
+                    val resolved = resolver.resolve(variantId, index)
+                    val startAt = if (partFile.isFile) partFile.length() else 0L
+                    trackHandle.onBytesWritten(startAt, track.sizeBytes ?: -1L)
+
+                    val reqBuilder = Request.Builder().url(resolved.url)
+                    resolved.headers.forEach { (h, v) -> reqBuilder.header(h, v) }
+                    if (startAt > 0L) reqBuilder.header("Range", "bytes=$startAt-")
+
+                    val response = okHttpClient.newCall(reqBuilder.build()).execute()
+                    var pausedForWindow = false
+                    response.use { resp ->
+                        if (!resp.isSuccessful && resp.code != 206) {
+                            throw IllegalStateException("HTTP ${resp.code} while downloading track ${index + 1}")
+                        }
+                        val rangeAccepted = resp.code == 206 && startAt > 0L
+                        val body = resp.body
+                        val contentLen = body.contentLength().takeIf { it > 0L }
+                        val knownTrackTotal = when {
+                            rangeAccepted && contentLen != null -> startAt + contentLen
+                            !rangeAccepted && contentLen != null -> contentLen
+                            else -> track.sizeBytes ?: -1L
+                        }
+                        var writtenForTrack = startAt
+                        val buf = ByteArray(HTTP_BUFFER_BYTES)
+                        var lastEmitMs = 0L
+                        var windowBytes = 0L
+                        var windowStartMs = System.currentTimeMillis()
+                        var speedBps = 0L
+
+                        FileOutputStream(partFile, startAt > 0L).use { fos ->
+                            body.byteStream().use { input ->
+                                // If server ignored Range and sent from 0, skip already written prefix safely.
+                                if (!rangeAccepted && startAt > 0L) {
+                                    var remainingToSkip = startAt
+                                    while (remainingToSkip > 0L && scope.isActive) {
+                                        val skipRead = input.read(buf, 0, minOf(remainingToSkip, buf.size.toLong()).toInt())
+                                        if (skipRead < 0) break
+                                        remainingToSkip -= skipRead
+                                    }
                                 }
-                                lastEmitMs = now
-                                val totalDown = accumulatedBytes + writtenForTrack
-                                val totalEst = maxOf(
-                                    estimatedTotal,
-                                    if (bodyLen != null) accumulatedBytes + existingPart + bodyLen else totalDown,
-                                )
-                                val progress = if (totalEst > 0L) {
-                                    (totalDown.toFloat() / totalEst).coerceIn(0f, 0.99f)
-                                } else {
-                                    ((index + 0.5f) / tracks.size.coerceAtLeast(1)).coerceIn(0f, 0.99f)
+
+                                while (scope.isActive) {
+                                    if (shouldThrottleCellular(key, index, writtenForTrack, savedTracks, manifest)) {
+                                        pausedForWindow = true
+                                        break
+                                    }
+                                    val n = input.read(buf)
+                                    if (n < 0) {
+                                        trackFinished = true
+                                        break
+                                    }
+                                    fos.write(buf, 0, n)
+                                    fos.flush()
+                                    writtenForTrack += n
+                                    trackHandle.onBytesWritten(writtenForTrack, knownTrackTotal)
+                                    windowBytes += n
+
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastEmitMs >= 400L) {
+                                        val dt = (now - windowStartMs).coerceAtLeast(1L)
+                                        speedBps = (windowBytes * 1000L) / dt
+                                        if (dt >= 2_000L) {
+                                            windowBytes = 0L
+                                            windowStartMs = now
+                                        }
+                                        lastEmitMs = now
+                                        val totalDown = completedTrackBytes + writtenForTrack
+                                        val totalEst = maxOf(
+                                            estimatedTotal,
+                                            if (knownTrackTotal > 0L) completedTrackBytes + knownTrackTotal else totalDown,
+                                        )
+                                        val progress = if (totalEst > 0L) {
+                                            (totalDown.toFloat() / totalEst).coerceIn(0f, 0.99f)
+                                        } else {
+                                            ((index + 0.5f) / tracks.size.coerceAtLeast(1)).coerceIn(0f, 0.99f)
+                                        }
+                                        setState(
+                                            BookDownloadState(
+                                                variantId = key,
+                                                status = DownloadStatus.DOWNLOADING,
+                                                downloadedBytes = totalDown,
+                                                totalBytes = totalEst,
+                                                progress = progress,
+                                                speedBytesPerSec = speedBps,
+                                                streamReady = totalDown >= STREAM_READY_BYTES || index > 0,
+                                                title = title,
+                                                author = author,
+                                                coverUrl = coverUrl,
+                                                source = source,
+                                                key = bookKey,
+                                                localPath = bookDir.absolutePath,
+                                            ),
+                                        )
+                                    }
                                 }
-                                setState(
-                                    BookDownloadState(
-                                        variantId = key,
-                                        status = DownloadStatus.DOWNLOADING,
-                                        downloadedBytes = totalDown,
-                                        totalBytes = totalEst,
-                                        progress = progress,
-                                        speedBytesPerSec = speedBps,
-                                        streamReady = totalDown >= STREAM_READY_BYTES || index > 0,
-                                        title = title,
-                                        author = author,
-                                        coverUrl = coverUrl,
-                                        source = source,
-                                        key = bookKey,
-                                        localPath = bookDir.absolutePath,
-                                    ),
-                                )
                             }
                         }
                     }
+
+                    if (!pausedForWindow && !trackFinished && !scope.isActive) {
+                        throw CancellationException("Download job cancelled")
+                    }
                 }
+
                 if (outFile.exists()) outFile.delete()
                 if (!partFile.renameTo(outFile)) {
-                    throw IllegalStateException("Could not save $outName to ${bookDir.absolutePath}")
+                    partFile.copyTo(outFile, overwrite = true)
+                    partFile.delete()
                 }
+                val finalTrackLen = outFile.length()
                 storageFolder.notifyMediaScanner(outFile)
                 savedTracks[index] = outFile.absolutePath
-                accumulatedBytes += outFile.length()
+                completedTrackBytes += finalTrackLen
                 httpStore.update {
                     it + (
                         key to DownloadedHttpBook(
@@ -532,15 +730,25 @@ class AudiobookDownloadManager(
                             key = bookKey,
                             folderPath = bookDir.absolutePath,
                             tracks = savedTracks.toMap(),
-                            totalBytes = maxOf(estimatedTotal, accumulatedBytes),
+                            totalBytes = maxOf(estimatedTotal, completedTrackBytes),
                             completed = false,
                         )
                     )
                 }
+                trackHandle.markCompleted(finalTrackLen)
+                activeHttpTracks.remove(handleKey)
+            } catch (e: CancellationException) {
+                trackHandle.markCancelled()
+                activeHttpTracks.remove(handleKey)
+                throw e
+            } catch (e: Exception) {
+                trackHandle.markFailed()
+                activeHttpTracks.remove(handleKey)
+                throw e
             }
         }
 
-        val finalTotal = maxOf(estimatedTotal, accumulatedBytes)
+        val finalTotal = maxOf(estimatedTotal, completedTrackBytes)
         httpStore.update {
             it + (
                 key to DownloadedHttpBook(
@@ -561,7 +769,7 @@ class AudiobookDownloadManager(
             BookDownloadState(
                 variantId = key,
                 status = DownloadStatus.COMPLETED,
-                downloadedBytes = accumulatedBytes,
+                downloadedBytes = completedTrackBytes,
                 totalBytes = finalTotal,
                 progress = 1f,
                 streamReady = true,
@@ -575,12 +783,53 @@ class AudiobookDownloadManager(
         )
     }
 
+    private fun shouldThrottleCellular(
+        variantKey: String,
+        downloadingTrackIndex: Int,
+        writtenInCurrentTrack: Long,
+        savedTracks: Map<Int, String>,
+        manifest: MediaManifest,
+    ): Boolean {
+        if (variantKey in pinnedVariants || isWifi()) return false
+        val cursor = playbackCursor[variantKey] ?: PlaybackCursor(trackIndex = 0, positionMs = 0L, durationMs = 0L)
+        if (downloadingTrackIndex < cursor.trackIndex) return false
+        val ahead = computeAheadBytes(cursor, downloadingTrackIndex, writtenInCurrentTrack, savedTracks, manifest)
+        return ahead >= CELLULAR_WINDOW_BYTES
+    }
+
+    private fun computeAheadBytes(
+        cursor: PlaybackCursor,
+        downloadingTrackIndex: Int,
+        writtenInCurrentTrack: Long,
+        savedTracks: Map<Int, String>,
+        manifest: MediaManifest,
+    ): Long {
+        var ahead = 0L
+        for (i in cursor.trackIndex until downloadingTrackIndex) {
+            val fileLen = savedTracks[i]?.let(::File)?.takeIf { it.isFile }?.length()
+                ?: manifest.tracks.getOrNull(i)?.sizeBytes
+                ?: 0L
+            ahead += if (i == cursor.trackIndex && cursor.durationMs > 0L) {
+                val frac = (cursor.positionMs.toDouble() / cursor.durationMs.toDouble()).coerceIn(0.0, 1.0)
+                (fileLen * (1.0 - frac)).toLong().coerceAtLeast(0L)
+            } else {
+                fileLen
+            }
+        }
+        ahead += if (downloadingTrackIndex == cursor.trackIndex && cursor.durationMs > 0L) {
+            val trackEst = manifest.tracks.getOrNull(downloadingTrackIndex)?.sizeBytes ?: writtenInCurrentTrack
+            val playedBytes = (trackEst * (cursor.positionMs.toDouble() / cursor.durationMs.toDouble()).coerceIn(0.0, 1.0)).toLong()
+            (writtenInCurrentTrack - playedBytes).coerceAtLeast(0L)
+        } else {
+            writtenInCurrentTrack
+        }
+        return ahead
+    }
+
     private fun extensionOf(url: String, mimeType: String?): String {
         val clean = url.substringBefore('?').substringBefore('#')
         val fromUrl = clean.substringAfterLast('.', "").lowercase()
-        if (fromUrl in TorrentFiles.let { setOf("mp3", "m4b", "m4a", "aac", "ogg", "opus", "flac", "wav") }) {
-            return fromUrl
-        }
+        if (fromUrl in AUDIO_EXTENSIONS) return fromUrl
         return when (mimeType?.lowercase()) {
             "audio/mp4", "audio/m4a", "audio/x-m4b" -> "m4a"
             "audio/ogg", "audio/opus" -> "ogg"
@@ -595,8 +844,14 @@ class AudiobookDownloadManager(
 
     private companion object {
         val HASH_REGEX = Regex("""^[0-9a-fA-F]{40}$""")
+        val AUDIO_EXTENSIONS = setOf("mp3", "m4b", "m4a", "aac", "ogg", "opus", "flac", "wav")
         const val POLL_MS = 1_000L
+        const val CELLULAR_POLL_MS = 1_000L
         const val HTTP_BUFFER_BYTES = 64 * 1024
-        const val STREAM_READY_BYTES = 1L * 1024 * 1024
+        const val STREAM_READY_BYTES = 256L * 1024
+        const val CELLULAR_WINDOW_BYTES = 100L * 1024 * 1024
+        const val CELLULAR_REFILL_BYTES = 25L * 1024 * 1024
+
+        fun trackHandleKey(variantKey: String, trackIndex: Int): String = "$variantKey#$trackIndex"
     }
 }

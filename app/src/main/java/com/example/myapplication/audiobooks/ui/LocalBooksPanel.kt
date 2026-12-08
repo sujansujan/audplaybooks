@@ -18,7 +18,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
-import com.example.myapplication.ui.shared.theme.BrandOrange
 import com.example.myapplication.ui.shared.theme.IosDesign
 import com.example.myapplication.ui.shared.theme.SnProFamily
 import com.phnem.vetro.R
@@ -216,12 +215,15 @@ fun LocalBooksPanel(
                         Modifier
                             .height(48.dp)
                             .clip(CircleShape)
-                            .background(if (busy) BrandOrange.copy(alpha = 0.4f) else BrandOrange)
+                            .background(
+                                if (busy) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+                                else MaterialTheme.colorScheme.primary,
+                            )
                             .clickable(enabled = !busy) { picker.launch(null) }
                             .padding(horizontal = 24.dp),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Text(strings.chooseFolder, color = Color.White, fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                        Text(strings.chooseFolder, color = MaterialTheme.colorScheme.onPrimary, fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                     }
                 }
             }
@@ -234,7 +236,7 @@ fun LocalBooksPanel(
                         maxLines = 2, overflow = TextOverflow.Ellipsis)
                     Text(
                         if (book.variant.value == lastPlayed) strings.continueListening else book.fileCount.toString(),
-                        color = if (book.variant.value == lastPlayed) BrandOrange else muted,
+                        color = if (book.variant.value == lastPlayed) MaterialTheme.colorScheme.primary else muted,
                         fontFamily = SnProFamily, fontSize = 12.sp,
                     )
                 }

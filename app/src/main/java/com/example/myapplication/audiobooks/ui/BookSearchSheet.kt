@@ -1,6 +1,7 @@
 package com.example.myapplication.audiobooks.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -50,6 +53,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -182,7 +187,7 @@ fun BookSearchOverlay(
                 trailingIcon = {
                     if (query.isNotEmpty()) {
                         IconButton(onClick = { query = "" }) {
-                            Icon(Icons.Rounded.Close, contentDescription = null)
+                            Icon(Icons.Rounded.Close, contentDescription = "Clear search query")
                         }
                     }
                 },
@@ -202,23 +207,34 @@ fun BookSearchOverlay(
                 val selected = entry == selectedScope
                 Box(
                     modifier = Modifier
+                        .defaultMinSize(minHeight = 44.dp)
                         .clip(CircleShape)
                         .background(
                             if (selected) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                            else IosDesign.groupRowBackground(isDark),
                         )
-                        .clickable {
-                            selectedScope = entry
-                            if (query.isNotBlank()) runSearch(entry)
-                        }
-                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                        .border(
+                            1.dp,
+                            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
+                            CircleShape,
+                        )
+                        .selectable(
+                            selected = selected,
+                            role = Role.Tab,
+                            onClick = {
+                                selectedScope = entry
+                                if (query.isNotBlank()) runSearch(entry)
+                            },
+                        )
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = entry.label,
                         color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onBackground,
                         fontFamily = SnProFamily,
                         fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                        fontSize = 12.sp,
+                        fontSize = 13.sp,
                     )
                 }
             }
@@ -248,10 +264,12 @@ fun BookSearchOverlay(
                         )
                         Box(
                             modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
                                 .clip(CircleShape)
                                 .background(MaterialTheme.colorScheme.primary)
                                 .clickable(enabled = !importingMagnet) { runMagnetImport() }
-                                .padding(horizontal = 20.dp, vertical = 12.dp),
+                                .padding(horizontal = 22.dp, vertical = 12.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
                             if (importingMagnet) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -305,6 +323,7 @@ fun BookSearchOverlay(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(IosDesign.groupRowBackground(isDark))
+                                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
                                 .clickable { onOpenBook(book) }
                                 .padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -319,13 +338,14 @@ fun BookSearchOverlay(
                                     .background(MaterialTheme.colorScheme.surfaceVariant),
                             )
                             Spacer(Modifier.width(12.dp))
-                            Column(Modifier.weight(1f)) {
+                            Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
                                 Text(
                                     text = book.title,
                                     color = MaterialTheme.colorScheme.onBackground,
                                     fontFamily = SnProFamily,
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 15.sp,
+                                    lineHeight = 20.sp,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis,
                                 )
@@ -338,24 +358,24 @@ fun BookSearchOverlay(
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.padding(top = 3.dp),
+                                    modifier = Modifier.padding(top = 4.dp),
                                 ) {
                                     val cyan = appTertiary(isDark)
                                     Box(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(6.dp))
                                             .background(
-                                                if (isAbb) cyan.copy(alpha = 0.16f)
+                                                if (isAbb) cyan.copy(alpha = 0.18f)
                                                 else MaterialTheme.colorScheme.surfaceVariant,
                                             )
-                                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                                            .padding(horizontal = 7.dp, vertical = 3.dp),
                                     ) {
                                         Text(
                                             text = sourceLabel,
                                             color = if (isAbb) cyan else MaterialTheme.colorScheme.onSurfaceVariant,
                                             fontFamily = SnProFamily,
-                                            fontWeight = FontWeight.Medium,
-                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 12.sp,
                                             maxLines = 1,
                                         )
                                     }
@@ -364,7 +384,7 @@ fun BookSearchOverlay(
                                             text = meta,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             fontFamily = SnProFamily,
-                                            fontSize = 12.sp,
+                                            fontSize = 13.sp,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis,
                                         )
@@ -374,12 +394,13 @@ fun BookSearchOverlay(
                             Spacer(Modifier.width(8.dp))
                             val primary = MaterialTheme.colorScheme.primary
                             val onPrimary = MaterialTheme.colorScheme.onPrimary
+                            val addDesc = if (inLibrary) "${book.title} already in library" else "Add ${book.title} to library"
                             Box(
                                 modifier = Modifier
-                                    .size(36.dp)
+                                    .size(48.dp)
                                     .clip(CircleShape)
-                                    .background(if (inLibrary) primary.copy(alpha = 0.16f) else primary)
-                                    .clickable(enabled = !inLibrary && addingKey != bookKey) {
+                                    .background(if (inLibrary) primary.copy(alpha = 0.18f) else primary)
+                                    .clickable(enabled = !inLibrary && addingKey != bookKey, onClickLabel = addDesc) {
                                         addingKey = bookKey
                                         scope.launch {
                                             val ok = adder.add(book)
@@ -394,16 +415,16 @@ fun BookSearchOverlay(
                             ) {
                                 if (addingKey == bookKey) {
                                     CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
+                                        modifier = Modifier.size(18.dp),
                                         strokeWidth = 2.dp,
                                         color = onPrimary,
                                     )
                                 } else {
                                     Icon(
                                         imageVector = if (inLibrary) Icons.Rounded.Check else Icons.Rounded.Add,
-                                        contentDescription = null,
+                                        contentDescription = addDesc,
                                         tint = if (inLibrary) primary else onPrimary,
-                                        modifier = Modifier.size(20.dp),
+                                        modifier = Modifier.size(22.dp),
                                     )
                                 }
                             }

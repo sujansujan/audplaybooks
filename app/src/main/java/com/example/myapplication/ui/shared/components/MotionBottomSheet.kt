@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -34,6 +36,8 @@ import com.example.myapplication.ui.shared.theme.SheetStyle
 import com.example.myapplication.ui.shared.theme.sheetFloatingMargin
 import com.example.myapplication.ui.shared.theme.sheetPanelShape
 import com.example.myapplication.ui.shared.back.rememberExteraSheetBack
+import com.example.myapplication.ui.shared.theme.AlucardForeground
+import com.example.myapplication.ui.shared.theme.DraculaForeground
 import com.example.myapplication.ui.shared.theme.IosDesign
 import com.example.myapplication.ui.shared.theme.MotionTokens
 import com.example.myapplication.ui.shared.theme.OverlayThemeTokens
@@ -170,7 +174,11 @@ fun MotionBottomSheet(
                 .iosSheetContainer(shape, isDark, containerColor),
         ) {
             Column(modifier = Modifier.graphicsLayer { alpha = contentAlpha.value }) {
-                NoOverscroll { content() }
+                CompositionLocalProvider(
+                    LocalContentColor provides if (isDark) DraculaForeground else AlucardForeground,
+                ) {
+                    NoOverscroll { content() }
+                }
             }
         }
     }

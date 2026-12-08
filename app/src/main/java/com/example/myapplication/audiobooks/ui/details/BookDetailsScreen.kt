@@ -2,7 +2,9 @@ package com.example.myapplication.audiobooks.ui.details
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -13,6 +15,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,6 +28,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -59,6 +63,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -190,17 +198,24 @@ fun BookDetailsScreen(
                         val active = selectedTab == idx
                         Box(
                             modifier = Modifier
+                                .defaultMinSize(minHeight = 44.dp)
                                 .clip(CircleShape)
                                 .background(if (active) MaterialTheme.colorScheme.primary else IosDesign.groupRowBackground(isDark))
-                                .clickable { selectedTab = idx }
-                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                                .border(
+                                    1.dp,
+                                    if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
+                                    CircleShape,
+                                )
+                                .selectable(selected = active, role = Role.Tab, onClick = { selectedTab = idx })
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 text = label,
                                 color = if (active) MaterialTheme.colorScheme.onPrimary else onBg,
                                 fontFamily = SnProFamily,
                                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                fontSize = 13.sp,
+                                fontSize = 14.sp,
                             )
                         }
                     }
@@ -505,7 +520,14 @@ private fun InfoPage(
 
 @Composable
 private fun SectionHeader(title: String, color: Color) {
-    Text(title, color = color, fontFamily = SnProFamily, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+    Text(
+        title,
+        color = color,
+        fontFamily = SnProFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 18.sp,
+        modifier = Modifier.semantics { heading() },
+    )
 }
 
 @Composable
@@ -701,6 +723,7 @@ private fun StatusLine(text: String, spinner: Boolean = false) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun SequentialDownloadCard(
     dl: BookDownloadState,
@@ -716,13 +739,16 @@ private fun SequentialDownloadCard(
     val primary = MaterialTheme.colorScheme.primary
     val onPrimary = MaterialTheme.colorScheme.onPrimary
     val success = appSuccess(isDark)
+    val outlineBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    val outlinedColors = ButtonDefaults.outlinedButtonColors(contentColor = onBg)
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
             .background(bg)
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
             .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         when (dl.status) {
             DownloadStatus.IDLE, DownloadStatus.FAILED -> {
@@ -731,19 +757,22 @@ private fun SequentialDownloadCard(
                     color = onBg,
                     fontFamily = SnProFamily,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 15.sp,
+                    fontSize = 16.sp,
+                    modifier = Modifier.semantics { heading() },
                 )
                 Text(
                     text = dl.error?.let { "Last attempt failed: $it" }
                         ?: "Tapping Listen automatically downloads & streams sequentially to your shared folder (full book on Wi-Fi, 100 MB rolling buffer on cellular). Tap below to pin the full book offline.",
                     color = muted,
                     fontFamily = SnProFamily,
-                    fontSize = 12.sp,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
                 )
                 Button(
                     onClick = onStart,
                     colors = ButtonDefaults.buttonColors(containerColor = primary, contentColor = onPrimary),
                     shape = CircleShape,
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                 ) {
                     Text(
                         text = if (dl.status == DownloadStatus.FAILED) "Retry Download" else "Download Full Book",
@@ -763,7 +792,7 @@ private fun SequentialDownloadCard(
                         fontSize = 14.sp,
                         modifier = Modifier.weight(1f),
                     )
-                    OutlinedButton(onClick = onDelete, shape = CircleShape) {
+                    OutlinedButton(onClick = onDelete, shape = CircleShape, border = outlineBorder, colors = outlinedColors, modifier = Modifier.defaultMinSize(minHeight = 44.dp)) {
                         Text("Cancel", fontFamily = SnProFamily, fontSize = 13.sp)
                     }
                 }
@@ -775,31 +804,35 @@ private fun SequentialDownloadCard(
                         color = onBg,
                         fontFamily = SnProFamily,
                         fontWeight = FontWeight.SemiBold,
-                        fontSize = 14.sp,
+                        fontSize = 15.sp,
                         modifier = Modifier.weight(1f),
                     )
                     if (dl.streamReady) {
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(success.copy(alpha = 0.16f))
-                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                                .background(success.copy(alpha = 0.18f))
+                                .padding(horizontal = 9.dp, vertical = 4.dp),
                         ) {
                             Text(
                                 text = "Ready to stream",
                                 color = success,
                                 fontFamily = SnProFamily,
                                 fontWeight = FontWeight.SemiBold,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                             )
                         }
                     }
                 }
                 LinearProgressIndicator(
                     progress = { dl.progress.coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(CircleShape)
+                        .semantics { stateDescription = "${(dl.progress * 100).toInt()} percent" },
                     color = primary,
-                    trackColor = onBg.copy(alpha = 0.12f),
+                    trackColor = onBg.copy(alpha = 0.14f),
                 )
                 val sizeLine = buildString {
                     append(formatDlMb(dl.downloadedBytes))
@@ -807,15 +840,15 @@ private fun SequentialDownloadCard(
                     if (dl.speedBytesPerSec > 0L) append(" · ").append(formatDlSpeed(dl.speedBytesPerSec))
                     if (dl.peers > 0) append(" · ${dl.peers} peers")
                 }
-                Text(sizeLine, color = muted, fontFamily = SnProFamily, fontSize = 12.sp)
+                Text(sizeLine, color = muted, fontFamily = SnProFamily, fontSize = 13.sp)
                 dl.localPath?.let { path ->
-                    Text(path, color = muted, fontFamily = SnProFamily, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(path, color = muted, fontFamily = SnProFamily, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onPause, shape = CircleShape) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onPause, shape = CircleShape, border = outlineBorder, colors = outlinedColors, modifier = Modifier.defaultMinSize(minHeight = 44.dp)) {
                         Text("Pause", fontFamily = SnProFamily, fontSize = 13.sp)
                     }
-                    OutlinedButton(onClick = onDelete, shape = CircleShape) {
+                    OutlinedButton(onClick = onDelete, shape = CircleShape, border = outlineBorder, colors = outlinedColors, modifier = Modifier.defaultMinSize(minHeight = 44.dp)) {
                         Text("Delete", fontFamily = SnProFamily, fontSize = 13.sp)
                     }
                 }
@@ -826,23 +859,28 @@ private fun SequentialDownloadCard(
                     color = onBg,
                     fontFamily = SnProFamily,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 14.sp,
+                    fontSize = 15.sp,
                 )
                 LinearProgressIndicator(
                     progress = { dl.progress.coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
-                    color = primary.copy(alpha = 0.6f),
-                    trackColor = onBg.copy(alpha = 0.12f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(CircleShape)
+                        .semantics { stateDescription = "Paused at ${(dl.progress * 100).toInt()} percent" },
+                    color = primary.copy(alpha = 0.65f),
+                    trackColor = onBg.copy(alpha = 0.14f),
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = onResume,
                         colors = ButtonDefaults.buttonColors(containerColor = primary, contentColor = onPrimary),
                         shape = CircleShape,
+                        modifier = Modifier.defaultMinSize(minHeight = 44.dp),
                     ) {
-                        Text("Resume", fontFamily = SnProFamily, fontSize = 13.sp)
+                        Text("Resume", fontFamily = SnProFamily, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
-                    OutlinedButton(onClick = onDelete, shape = CircleShape) {
+                    OutlinedButton(onClick = onDelete, shape = CircleShape, border = outlineBorder, colors = outlinedColors, modifier = Modifier.defaultMinSize(minHeight = 44.dp)) {
                         Text("Delete", fontFamily = SnProFamily, fontSize = 13.sp)
                     }
                 }
@@ -858,10 +896,10 @@ private fun SequentialDownloadCard(
                             fontSize = 14.sp,
                         )
                         dl.localPath?.let { path ->
-                            Text(path, color = muted, fontFamily = SnProFamily, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(path, color = muted, fontFamily = SnProFamily, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
-                    OutlinedButton(onClick = onDelete, shape = CircleShape) {
+                    OutlinedButton(onClick = onDelete, shape = CircleShape, border = outlineBorder, colors = outlinedColors, modifier = Modifier.defaultMinSize(minHeight = 44.dp)) {
                         Text("Delete", fontFamily = SnProFamily, fontSize = 13.sp)
                     }
                 }

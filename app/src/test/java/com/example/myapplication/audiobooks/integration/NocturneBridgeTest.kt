@@ -1,0 +1,41 @@
+package com.example.myapplication.audiobooks.integration
+
+import com.example.myapplication.audiobooks.torrent.MagnetTorrentSource
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class NocturneBridgeTest {
+
+    @Test
+    fun `extractInfoHash parses magnet URI and 40-char hash`() {
+        val magnet = "magnet:?xt=urn:btih:0123456789ABCDEF0123456789ABCDEF01234567&dn=Book%2013"
+        assertEquals("0123456789abcdef0123456789abcdef01234567", MagnetTorrentSource.extractInfoHash(magnet))
+        assertEquals(
+            "abcdef0123456789abcdef0123456789abcdef01",
+            MagnetTorrentSource.extractInfoHash("ABCDEF0123456789ABCDEF0123456789ABCDEF01"),
+        )
+        assertNull(MagnetTorrentSource.extractInfoHash("not a magnet"))
+    }
+
+    @Test
+    fun `PendingNocturneMagnet round-trips through kotlinx serialization`() {
+        val item = PendingNocturneMagnet(
+            hash = "0123456789abcdef0123456789abcdef01234567",
+            magnetUri = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+            title = "Divine Apostasy Book 13",
+            authors = "A.F. Kay",
+            narrators = "Travis Baldree",
+            coverUrl = "https://example.com/cover.jpg",
+            asin = "B0TEST1234",
+            queuedAtMs = 1700000000000L,
+        )
+        val encoded = Json.encodeToString(item)
+        val decoded = Json.decodeFromString<PendingNocturneMagnet>(encoded)
+        assertEquals(item, decoded)
+        assertTrue(MagnetTorrentSource.looksLikeMagnetOrHash(decoded.magnetUri))
+    }
+}

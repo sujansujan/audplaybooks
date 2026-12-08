@@ -1,16 +1,23 @@
 # AudPlayBooks
 
-A standalone, **English-only** audiobooks Android player extracted from [Phnem/Vetro](https://github.com/Phnem/Vetro), stripped of all anime/movie/TV/manga/sync/Whisper components, Russian UI/sources, and self-hosted server dependencies. Styled in **Dracula** (dark) and **Alucard** (light), with offline-first library caching, a single unified sequential download-to-folder streaming pipeline, speech-tuned buffering, and Voice Boost DSP.
+A standalone, **English-only** audiobooks Android player extracted from [Phnem/Vetro](https://github.com/Phnem/Vetro), stripped of all anime/movie/TV/manga/sync/Whisper components, Russian UI/sources, and self-hosted server dependencies. Styled in high-contrast **Dracula** (dark) and **Alucard** (light) themes with WCAG-friendly accessibility, a custom studio-headphones + open-book adaptive icon, offline-first library caching, a single unified sequential download-to-folder streaming pipeline, and **NocturneTXT** auto-download integration.
 
 ## Attribution & License
 
 AudPlayBooks is derived from **[Vetro](https://github.com/Phnem/Vetro)** (`Copyright (c) 2026 Ievg`), licensed under the **MIT License**.
 The original MIT copyright notice and permission notice are preserved in [LICENSE](LICENSE) and [NOTICE.md](NOTICE.md).
 
-## Themes: Dracula & Alucard
+## Themes, Readability & Accessibility
 
-- **Dracula (Dark):** Charcoal-slate background (`#282A36`), elevated cards (`#313444`), signature purple (`#BD93F9`), pink (`#FF79C6`), cyan (`#8BE9FD`), and green (`#50FA7B`) accents.
-- **Alucard (Light):** Warm parchment background (`#FFFBEB`), crisp white cards (`#FFFFFF`), purple (`#644AC9`), pink (`#A3144D`), cyan (`#036A96`), and green (`#14710A`) accents.
+- **Dracula (Dark):** Charcoal-slate background (`#282A36`), elevated cards (`#313444`) with crisp borders (`#565B75`), high-contrast secondary ink (`#C6D0EA`), purple (`#BD93F9`), pink (`#FF79C6`), cyan (`#8BE9FD`), and green (`#50FA7B`) accents.
+- **Alucard (Light):** Warm parchment background (`#FFFBEB`), white cards (`#FFFFFF`) with clear borders (`#C8C0A6`), crisp ink (`#1F1F1F` / `#4E4936`), purple (`#644AC9`), pink (`#A3144D`), cyan (`#036A96`), and green (`#14710A`) accents.
+- **Accessibility:** Explicit root & bottom-sheet `LocalContentColor`, 48dp minimum touch targets on action buttons, responsive `FlowRow` toolbars for large system font scales, and TalkBack semantics (headings, `Role.Tab` chips, progress `stateDescription`, and merged book cards).
+
+## NocturneTXT Integration (`com.plaintext.audible`)
+
+- **Auto-Download Bridge (`NocturneBridgeReceiver` + `NocturneAutoDownloadService`):** When [NocturneTXT](https://github.com/sujansujan/NocturneTXT) discovers an AudioBookBay magnet link for a tracked Audible release, it broadcasts `com.sujansujan.audplaybooks.ACTION_AUTO_DOWNLOAD_MAGNET` with clean Audible metadata (title, author, narrator, cover art).
+- **Ready Offline Automatically:** AudPlayBooks resolves torrent metadata via DHT/trackers, saves the book with Audible metadata into your library, sequentially downloads the full book into `<SelectedFolder>/<Book Title>/`, and posts a clickable **Ready to Play** notification (with a configurable **Wi-Fi only** queue and **Auto-download** toggle in Settings).
+- **Magnet Links:** Also handles `magnet:` `ACTION_VIEW` intents directly.
 
 ## Audiobook Sources
 
@@ -23,18 +30,10 @@ The original MIT copyright notice and permission notice are preserved in [LICENS
 - **Single Download-to-Folder Pipeline (`AudiobookDownloadManager` + `ProgressiveFileDataSource` + `TorrentDataSource`):**
   - Tapping **Listen** automatically starts downloading sequentially straight into your selected shared folder (`<SelectedFolder>/<Book Title>/`) and shows live progress in the **Downloads** tab—with zero duplicate stream caching (`SimpleCache` removed).
   - Playback starts immediately as bytes land sequentially on disk: BitTorrent streams piece-by-piece via `TorrentDataSource`, while HTTP/HTTPS streams read directly from the growing local file via `ProgressiveFileDataSource` (`vetro-file-stream://`) and fall back seamlessly to `OkHttpDataSource` only for far-forward scrubs.
-  - Once completed, audio plays directly from `file://` in your shared folder with zero network usage and full availability to external apps.
+  - Once completed, files play straight from `file://` in your shared folder with zero network usage and full availability to external apps.
 - **Network-aware lookahead:**
   - **Unmetered Wi-Fi (or explicitly pinned Full Book Download):** Sequentially downloads the entire book into your shared folder while you listen.
-  - **Cellular / metered:** Keeps a **100 MB** rolling buffer ahead of your current playback position and automatically downloads the next **100 MB** window once fewer than **25 MB** remain buffered ahead.
-
-## Offline-First Library & Audio Engine
-
-- **Personal Home Screen:** Home only shows books you have listened to, favorited, added from search, or imported—never scraping AudioBookBay or remote catalogs on startup.
-- **Persistent Metadata & Magnet Cache (`TorrentReleaseCache`):** Saved books store their metadata in SQLite and their magnet links / info-hashes in `torrent_releases.json` so reopening or streaming a saved book uses the built-in torrent client directly without touching tracker websites again.
-- **100% English UI:** All Russian UI strings, string tables, `values-ru` resources, and Russian Now Playing / chapter / notification strings have been removed.
-- **Speech-tuned buffering & DSP:** Custom `DefaultLoadControl` buffers 2–5 minutes ahead with fast 1.5s playback start, multi-level silence skipping (`LeveledSilenceChain`), toggleable **Voice Boost** (`LoudnessEnhancer`), **per-book speed memory**, 2s PCM buffer for Bluetooth A2DP stability, and `PlaybackStallDetector` / `AudioFeedWatchdog` auto-recovery.
-- **Smart mirror failover:** `ManifestResolver.prefetchIfExpiringSoon()` refreshes expiring playlists before track boundaries, and `NarrationChain` deprioritizes mirrors sharing a failed `infrastructureGroup`.
+  - **Cellular / metered:** Keeps a **100 MB** rolling buffer ahead of your current playback position and automatically refills once fewer than **25 MB** remain buffered ahead.
 
 ## Building Locally
 

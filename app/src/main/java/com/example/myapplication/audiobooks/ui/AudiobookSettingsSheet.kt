@@ -7,16 +7,21 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -24,19 +29,25 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -47,7 +58,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.util.UnstableApi
 import com.example.myapplication.audiobooks.data.local.AudiobookStorageFolder
+import com.example.myapplication.audiobooks.integration.NocturneAutoDownloadService
+import com.example.myapplication.audiobooks.integration.NocturneBridgePrefs
 import com.example.myapplication.audiobooks.playback.AudiobookDownloadManager
 import com.example.myapplication.data.local.AppTheme
 import com.example.myapplication.data.local.AppThemePrefs
@@ -56,6 +70,8 @@ import com.example.myapplication.ui.shared.components.MotionBottomSheet
 import com.example.myapplication.ui.shared.mininotif.MiniNotif
 import com.example.myapplication.ui.shared.theme.IosDesign
 import com.example.myapplication.ui.shared.theme.SnProFamily
+import com.example.myapplication.ui.shared.theme.appSuccess
+import com.example.myapplication.ui.shared.theme.appTertiary
 import com.example.myapplication.ui.shared.theme.isAppInDarkTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -63,6 +79,8 @@ import kotlinx.coroutines.withContext
 import org.koin.compose.koinInject
 import org.koin.core.qualifier.named
 
+@OptIn(ExperimentalLayoutApi::class)
+@UnstableApi
 @Composable
 fun AudiobookSettingsSheet(
     visible: MutableTransitionState<Boolean>,
@@ -73,19 +91,37 @@ fun AudiobookSettingsSheet(
     val settings: DataStore<Preferences> = koinInject(named("settings"))
     val downloadManager: AudiobookDownloadManager = koinInject()
     val storageFolder: AudiobookStorageFolder = koinInject()
+    val nocturnePrefs: NocturneBridgePrefs = koinInject()
     val folderPath by storageFolder.folderPath.collectAsStateWithLifecycle()
     val isShared by storageFolder.isSharedAccessible.collectAsStateWithLifecycle()
+    val autoDownload by nocturnePrefs.autoDownloadEnabled.collectAsStateWithLifecycle()
+    val wifiOnly by nocturnePrefs.wifiOnly.collectAsStateWithLifecycle()
+    val pendingCount by nocturnePrefs.pendingCount.collectAsStateWithLifecycle()
+    val lastEvent by nocturnePrefs.lastEvent.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val isDark = isAppInDarkTheme()
+    val ink = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val primary = MaterialTheme.colorScheme.primary
+    val onPrimary = MaterialTheme.colorScheme.onPrimary
+    val outlineBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+    val outlinedColors = ButtonDefaults.outlinedButtonColors(contentColor = ink)
 
     var totalBytes by remember { mutableLongStateOf(downloadManager.totalStorageBytes()) }
+    var nocturneInstalled by remember { mutableStateOf(NocturneBridgePrefs.isNocturneInstalled(context)) }
+
+    LaunchedEffect(Unit) {
+        nocturnePrefs.refreshPendingCount()
+    }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 storageFolder.refreshState()
+                nocturneInstalled = NocturneBridgePrefs.isNocturneInstalled(context)
+                scope.launch { nocturnePrefs.refreshPendingCount() }
             }
         }
         lifecycleOwner.lifecycle.addObserver(obs)
@@ -114,7 +150,7 @@ fun AudiobookSettingsSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 16.dp)
+                .padding(horizontal = 20.dp, vertical = 18.dp)
                 .navigationBarsPadding(),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
@@ -122,19 +158,25 @@ fun AudiobookSettingsSheet(
                 text = "AudPlayBooks Settings",
                 fontFamily = SnProFamily,
                 fontWeight = FontWeight.Bold,
-                fontSize = 22.sp,
-                color = MaterialTheme.colorScheme.onBackground,
+                fontSize = 23.sp,
+                color = ink,
+                modifier = Modifier.semantics { heading() },
             )
 
             // Theme
             SectionCard(isDark) {
                 Text(
-                    "Theme",
+                    text = "Theme",
                     fontFamily = SnProFamily,
                     fontWeight = FontWeight.SemiBold,
-                    fontSize = 15.sp,
+                    fontSize = 16.sp,
+                    color = ink,
+                    modifier = Modifier.semantics { heading() },
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     ChoiceChip("System", theme == AppTheme.SYSTEM) {
                         scope.launch { settings.edit { it[AppThemePrefs.KEY] = AppTheme.SYSTEM.name } }
                     }
@@ -147,30 +189,135 @@ fun AudiobookSettingsSheet(
                 }
                 Text(
                     text = "English audiobooks · AudioBookBay #1 priority with fallback",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = muted,
                     fontFamily = SnProFamily,
                     fontSize = 13.sp,
+                    lineHeight = 19.sp,
                 )
+            }
+
+            // NocturneTXT Integration
+            SectionCard(isDark) {
+                val badgeColor = if (nocturneInstalled) appSuccess(isDark) else appTertiary(isDark)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "NocturneTXT Integration",
+                        fontFamily = SnProFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        color = ink,
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics { heading() },
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(badgeColor.copy(alpha = 0.18f))
+                            .padding(horizontal = 9.dp, vertical = 4.dp),
+                    ) {
+                        Text(
+                            text = if (nocturneInstalled) "Connected" else "Waiting for app",
+                            color = badgeColor,
+                            fontFamily = SnProFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
+                        )
+                    }
+                }
+                Text(
+                    text = "When NocturneTXT finds an AudioBookBay magnet link for a tracked release, AudPlayBooks can automatically download it sequentially so it's ready to play offline.",
+                    color = muted,
+                    fontFamily = SnProFamily,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                )
+                SettingToggleRow(
+                    title = "Auto-download magnets from NocturneTXT",
+                    checked = autoDownload,
+                    onCheckedChange = { nocturnePrefs.setAutoDownloadEnabled(it) },
+                )
+                SettingToggleRow(
+                    title = "Wi-Fi only for auto-downloads",
+                    checked = wifiOnly,
+                    enabled = autoDownload,
+                    onCheckedChange = { nocturnePrefs.setWifiOnly(it) },
+                )
+                if (pendingCount > 0) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            text = "$pendingCount queued for Wi-Fi",
+                            color = primary,
+                            fontFamily = SnProFamily,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 13.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Button(
+                            onClick = {
+                                NocturneAutoDownloadService.flushPending(context, forceCellular = true)
+                                MiniNotif.show(context, "Starting queued NocturneTXT downloads…")
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = primary, contentColor = onPrimary),
+                            shape = CircleShape,
+                            modifier = Modifier.defaultMinSize(minHeight = 44.dp),
+                        ) {
+                            Text("Download Now", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+                lastEvent?.let { event ->
+                    Text(
+                        text = "Last event: $event",
+                        color = muted,
+                        fontFamily = SnProFamily,
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                    )
+                }
             }
 
             // Shared Download Folder
             SectionCard(isDark) {
-                Text("Shared Download Folder", fontFamily = SnProFamily, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 Text(
-                    text = if (isShared) "Shared storage enabled — downloads play immediately while saving here and remain usable by other apps."
-                    else "Grant All-Files access so audiobooks download sequentially into a shared folder usable by other apps.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = "Shared Download Folder",
                     fontFamily = SnProFamily,
-                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    color = ink,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(
+                    text = if (isShared) {
+                        "Shared storage enabled — downloads play immediately while saving here and remain usable by other apps."
+                    } else {
+                        "Grant All-Files access so audiobooks download sequentially into a shared folder usable by other apps."
+                    },
+                    color = muted,
+                    fontFamily = SnProFamily,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
                 )
                 Text(
                     text = folderPath,
-                    color = MaterialTheme.colorScheme.onBackground,
+                    color = ink,
                     fontFamily = SnProFamily,
                     fontWeight = FontWeight.Medium,
-                    fontSize = 13.sp,
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     if (!storageFolder.hasAllFilesAccess() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                         Button(
                             onClick = {
@@ -182,17 +329,21 @@ fun AudiobookSettingsSheet(
                                     context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
                                 }
                             },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.primary,
-                                contentColor = MaterialTheme.colorScheme.onPrimary,
-                            ),
+                            colors = ButtonDefaults.buttonColors(containerColor = primary, contentColor = onPrimary),
                             shape = CircleShape,
+                            modifier = Modifier.defaultMinSize(minHeight = 44.dp),
                         ) {
-                            Text("Grant Storage Access", fontSize = 12.sp)
+                            Text("Grant Storage Access", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
-                    OutlinedButton(onClick = { runCatching { folderPicker.launch(null) } }, shape = CircleShape) {
-                        Text("Choose Folder", fontSize = 12.sp)
+                    OutlinedButton(
+                        onClick = { runCatching { folderPicker.launch(null) } },
+                        shape = CircleShape,
+                        border = outlineBorder,
+                        colors = outlinedColors,
+                        modifier = Modifier.defaultMinSize(minHeight = 44.dp),
+                    ) {
+                        Text("Choose Folder", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     }
                     OutlinedButton(
                         onClick = {
@@ -200,39 +351,105 @@ fun AudiobookSettingsSheet(
                             MiniNotif.show(context, "Reset to default folder")
                         },
                         shape = CircleShape,
+                        border = outlineBorder,
+                        colors = outlinedColors,
+                        modifier = Modifier.defaultMinSize(minHeight = 44.dp),
                     ) {
-                        Text("Reset", fontSize = 12.sp)
+                        Text("Reset", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     }
                 }
             }
 
             // Downloads & Storage
             SectionCard(isDark) {
-                Text("Downloads & Storage", fontFamily = SnProFamily, fontWeight = FontWeight.Bold, fontSize = 16.sp)
                 Text(
-                    "Listening starts a single sequential download straight into your selected folder (no duplicate stream cache).\nWi-Fi: downloads full book.\nCellular: keeps a 100 MB rolling lookahead, refilling below 25 MB.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = "Downloads & Storage",
                     fontFamily = SnProFamily,
-                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    color = ink,
+                    modifier = Modifier.semantics { heading() },
                 )
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                Text(
+                    text = "Listening starts a single sequential download straight into your selected folder (no duplicate stream cache).\nWi-Fi: downloads full book.\nCellular: keeps a 100 MB rolling lookahead, refilling below 25 MB.",
+                    color = muted,
+                    fontFamily = SnProFamily,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
                     Text(
-                        "Downloaded audiobooks: ${formatMb(totalBytes)}",
-                        modifier = Modifier.weight(1f),
+                        text = "Downloaded audiobooks: ${formatMb(totalBytes)}",
+                        color = ink,
+                        fontFamily = SnProFamily,
+                        fontWeight = FontWeight.Medium,
                         fontSize = 14.sp,
+                        modifier = Modifier.weight(1f),
                     )
-                    OutlinedButton(onClick = {
-                        scope.launch {
-                            withContext(Dispatchers.IO) { downloadManager.clearAll() }
-                            totalBytes = downloadManager.totalStorageBytes()
-                            MiniNotif.show(context, "All downloads cleared")
-                        }
-                    }) {
-                        Text("Clear All")
+                    OutlinedButton(
+                        onClick = {
+                            scope.launch {
+                                withContext(Dispatchers.IO) { downloadManager.clearAll() }
+                                totalBytes = downloadManager.totalStorageBytes()
+                                MiniNotif.show(context, "All downloads cleared")
+                            }
+                        },
+                        shape = CircleShape,
+                        border = outlineBorder,
+                        colors = outlinedColors,
+                        modifier = Modifier.defaultMinSize(minHeight = 44.dp),
+                    ) {
+                        Text("Clear All", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SettingToggleRow(
+    title: String,
+    checked: Boolean,
+    enabled: Boolean = true,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val primary = MaterialTheme.colorScheme.primary
+    val onPrimary = MaterialTheme.colorScheme.onPrimary
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp),
+    ) {
+        Text(
+            text = title,
+            color = if (enabled) ink else muted,
+            fontFamily = SnProFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 14.sp,
+            lineHeight = 19.sp,
+            modifier = Modifier.weight(1f),
+        )
+        Switch(
+            checked = checked,
+            enabled = enabled,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = onPrimary,
+                checkedTrackColor = primary,
+                uncheckedThumbColor = ink,
+                uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+                uncheckedBorderColor = MaterialTheme.colorScheme.outline,
+            ),
+        )
     }
 }
 
@@ -243,7 +460,8 @@ private fun SectionCard(isDark: Boolean, content: @Composable () -> Unit) {
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
             .background(IosDesign.groupRowBackground(isDark))
-            .padding(14.dp),
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         content()
@@ -256,17 +474,24 @@ private fun ChoiceChip(label: String, selected: Boolean, onClick: () -> Unit) {
     val onPrimary = MaterialTheme.colorScheme.onPrimary
     Box(
         modifier = Modifier
+            .defaultMinSize(minHeight = 44.dp)
             .clip(CircleShape)
             .background(if (selected) primary else MaterialTheme.colorScheme.surfaceVariant)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
+            .border(
+                width = 1.dp,
+                color = if (selected) primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.7f),
+                shape = CircleShape,
+            )
+            .selectable(selected = selected, role = Role.Tab, onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
             color = if (selected) onPrimary else MaterialTheme.colorScheme.onSurface,
             fontFamily = SnProFamily,
-            fontWeight = FontWeight.Medium,
-            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            fontSize = 13.sp,
         )
     }
 }

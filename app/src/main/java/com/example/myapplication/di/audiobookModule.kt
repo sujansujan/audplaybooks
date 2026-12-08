@@ -34,6 +34,7 @@ import com.example.myapplication.audiobooks.domain.source.AudiobookSearch
 import com.example.myapplication.audiobooks.domain.source.AudiobookSource
 import com.example.myapplication.audiobooks.domain.source.ManifestResolver
 import com.example.myapplication.audiobooks.domain.source.OffMainSource
+import com.example.myapplication.audiobooks.integration.NocturneBridgePrefs
 import com.example.myapplication.audiobooks.playback.AudiobookDownloadManager
 import com.example.myapplication.audiobooks.playback.AudiobookLauncher
 import com.example.myapplication.audiobooks.playback.NetworkState
@@ -67,6 +68,7 @@ val audiobookModule = module {
     }
     single { AudiobookMarkerStore(get()) }
     single { TorrentReleaseCache(androidContext()) }
+    single { NocturneBridgePrefs(androidContext()) }
     single { MagnetTorrentSource(site(get()), get(), get()) }
 
     single(named(AUDIOBOOK_SOURCES)) {

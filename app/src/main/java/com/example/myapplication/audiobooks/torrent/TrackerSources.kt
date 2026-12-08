@@ -251,7 +251,13 @@ class MagnetTorrentSource(
         return SourceResult.Ok(rel)
     }
 
-    suspend fun importMagnetOrHash(rawInput: String): SourceBookDetails? {
+    suspend fun importMagnetOrHash(
+        rawInput: String,
+        titleOverride: String? = null,
+        authorsOverride: List<String> = emptyList(),
+        narratorsOverride: List<String> = emptyList(),
+        coverUrlOverride: String? = null,
+    ): SourceBookDetails? {
         val trimmed = rawInput.trim()
         val link = when {
             trimmed.startsWith("magnet:?", ignoreCase = true) -> {
@@ -263,21 +269,40 @@ class MagnetTorrentSource(
                     .mapNotNull { runCatching { java.net.URLDecoder.decode(it.groupValues[1], "UTF-8") }.getOrNull() }
                     .toList()
                 val trackers = (existingTrackers + PirateBayParser.TRACKERS).distinct()
-                val dn = Regex("""[?&]dn=([^&]+)""")
-                    .find(trimmed)?.groupValues?.get(1)
-                    ?.let { runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrNull() }
+                val dn = titleOverride?.takeIf { it.isNotBlank() }
+                    ?: Regex("""[?&]dn=([^&]+)""")
+                        .find(trimmed)?.groupValues?.get(1)
+                        ?.let { runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrNull() }
                 TorrentLink.magnet(hash, dn, trackers)
             }
-            HASH_REGEX.matches(trimmed) -> TorrentLink.magnet(trimmed.lowercase(), null, PirateBayParser.TRACKERS)
+            HASH_REGEX.matches(trimmed) -> TorrentLink.magnet(
+                trimmed.lowercase(),
+                titleOverride?.takeIf { it.isNotBlank() },
+                PirateBayParser.TRACKERS,
+            )
             else -> return null
         }
         val hash = link.hash ?: return null
         val release = TorrentRelease(link)
         releaseCache.put(id, hash, release)
-        return detailsFromRelease(hash, release)
+        return detailsFromRelease(
+            hash = hash,
+            release = release,
+            titleOverride = titleOverride,
+            authorsOverride = authorsOverride,
+            narratorsOverride = narratorsOverride,
+            coverUrlOverride = coverUrlOverride,
+        )
     }
 
-    private suspend fun detailsFromRelease(hash: String, release: TorrentRelease): SourceBookDetails? {
+    private suspend fun detailsFromRelease(
+        hash: String,
+        release: TorrentRelease,
+        titleOverride: String? = null,
+        authorsOverride: List<String> = emptyList(),
+        narratorsOverride: List<String> = emptyList(),
+        coverUrlOverride: String? = null,
+    ): SourceBookDetails? {
         val info = runCatching { engine.metadata(release.link) { null } }.getOrNull() ?: return null
         val files = info.files()
         val totalBytes = (0 until info.numFiles())
@@ -285,13 +310,18 @@ class MagnetTorrentSource(
             .sumOf { files.fileSize(it) }
         val durationSec = (totalBytes * 8L / (64L * 1000L)).takeIf { it > 0 }
         val parsed = TorrentTitle.parse(info.name().orEmpty().ifBlank { "Audiobook $hash" })
+        val resolvedTitle = titleOverride?.trim()?.takeIf { it.isNotEmpty() }
+            ?: parsed.title.ifBlank { "Audiobook" }
+        val resolvedAuthors = authorsOverride.filter { it.isNotBlank() }.ifEmpty { parsed.authors }
+        val resolvedNarrators = narratorsOverride.filter { it.isNotBlank() }
+        val resolvedCover = coverUrlOverride?.trim()?.takeIf { it.isNotEmpty() }
         return SourceBookDetails(
             book = SourceBook(
                 ref = SourceBookRef(id, hash),
-                title = parsed.title.ifBlank { "Audiobook" },
-                authors = parsed.authors,
-                narrators = emptyList(),
-                coverUrl = null,
+                title = resolvedTitle,
+                authors = resolvedAuthors,
+                narrators = resolvedNarrators,
+                coverUrl = resolvedCover,
                 durationSec = durationSec,
                 year = parsed.year,
             ),
@@ -303,11 +333,16 @@ class MagnetTorrentSource(
     companion object {
         private val HASH_REGEX = Regex("""^[0-9a-fA-F]{40}$""")
 
-        fun looksLikeMagnetOrHash(input: String): Boolean {
+        fun extractInfoHash(input: String): String? {
             val s = input.trim()
-            return (s.startsWith("magnet:?", ignoreCase = true) && TorrentLink.Magnet(s).hash != null) ||
-                HASH_REGEX.matches(s)
+            return when {
+                s.startsWith("magnet:?", ignoreCase = true) -> TorrentLink.Magnet(s).hash
+                HASH_REGEX.matches(s) -> s.lowercase()
+                else -> null
+            }
         }
+
+        fun looksLikeMagnetOrHash(input: String): Boolean = extractInfoHash(input) != null
     }
 }
 

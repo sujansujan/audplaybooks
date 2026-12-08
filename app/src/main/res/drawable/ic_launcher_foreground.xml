@@ -1,26 +1,67 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Знак V + солнце («Хиномару»). Координаты знака — в системе исходного логотипа,
-     группа переносит их в центр 108dp-холста. Цвета: values / values-night. -->
+<!-- AudPlayBooks adaptive foreground: headphones + open audiobook + play triangle -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <group
-        android:pivotX="878"
-        android:pivotY="389"
-        android:scaleX="0.118125"
-        android:scaleY="0.118125"
-        android:translateX="-825.6875"
-        android:translateY="-333.3125">
-        <path
-            android:fillColor="@color/ic_launcher_mark"
-            android:strokeColor="@color/ic_launcher_mark"
-            android:strokeWidth="40"
-            android:strokeLineJoin="round"
-            android:pathData="M694,258H774L912,464L904,504L862,520Z" />
-        <path
-            android:fillColor="@color/ic_launcher_sun"
-            android:pathData="M940,298a80,80 0,1 0,160 0a80,80 0,1 0,-160 0Z" />
-    </group>
+
+    <!-- Subtle glow behind book & headphones -->
+    <path
+        android:fillColor="#1CBD93F9"
+        android:pathData="M54,54m-31,0a31,31 0,1 1,62 0a31,31 0,1 1,-62 0" />
+
+    <!-- Headphones arch -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="@color/ic_launcher_headphones"
+        android:strokeWidth="5.4"
+        android:strokeLineCap="round"
+        android:pathData="M27,54 A27,27 0 0,1 81,54" />
+
+    <!-- Left earcup cushion & outer shell -->
+    <path
+        android:fillColor="@color/ic_launcher_accent"
+        android:pathData="M30,49.5 L32.5,49.5 C33.6,49.5 34.5,50.4 34.5,51.5 L34.5,63.5 C34.5,64.6 33.6,65.5 32.5,65.5 L30,65.5 Z" />
+    <path
+        android:fillColor="@color/ic_launcher_headphones"
+        android:pathData="M26.5,47 C24.0,47 22,49.0 22,51.5 L22,63.5 C22,66.0 24.0,68 26.5,68 C29.0,68 31,66.0 31,63.5 L31,51.5 C31,49.0 29.0,47 26.5,47 Z" />
+
+    <!-- Right earcup cushion & outer shell -->
+    <path
+        android:fillColor="@color/ic_launcher_accent"
+        android:pathData="M78,49.5 L75.5,49.5 C74.4,49.5 73.5,50.4 73.5,51.5 L73.5,63.5 C73.5,64.6 74.4,65.5 75.5,65.5 L78,65.5 Z" />
+    <path
+        android:fillColor="@color/ic_launcher_headphones"
+        android:pathData="M81.5,47 C79.0,47 77,49.0 77,51.5 L77,63.5 C77,66.0 79.0,68 81.5,68 C84.0,68 86,66.0 86,63.5 L86,51.5 C86,49.0 84.0,47 81.5,47 Z" />
+
+    <!-- Book bottom spine support bar -->
+    <path
+        android:fillColor="@color/ic_launcher_accent"
+        android:pathData="M36,75 Q45,72 54,76.5 Q63,72 72,75 L72,78 Q63,75 54,79.5 Q45,75 36,78 Z" />
+
+    <!-- Open book left page -->
+    <path
+        android:fillColor="@color/ic_launcher_pages_left"
+        android:pathData="M36,51 Q45,47.5 54,53 L54,75.5 Q45,71.5 36,74.5 Z" />
+
+    <!-- Open book right page -->
+    <path
+        android:fillColor="@color/ic_launcher_pages_right"
+        android:pathData="M54,53 Q63,47.5 72,51 L72,74.5 Q63,71.5 54,75.5 Z" />
+
+    <!-- Subtle book spine crease -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#33282A36"
+        android:strokeWidth="1.1"
+        android:pathData="M54,53 L54,75.5" />
+
+    <!-- Centered bold Play triangle -->
+    <path
+        android:fillColor="@color/ic_launcher_play"
+        android:strokeColor="@color/ic_launcher_play"
+        android:strokeWidth="2.4"
+        android:strokeLineJoin="round"
+        android:pathData="M48.5,55.5 L63.5,63.0 L48.5,70.5 Z" />
 </vector>

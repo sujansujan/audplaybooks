@@ -2,15 +2,20 @@ package com.example.myapplication.audiobooks.ui.home
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -46,6 +52,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -75,6 +85,7 @@ private enum class LibraryFilter(val label: String) {
     IN_PROGRESS("In Progress"),
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @UnstableApi
 @Composable
 fun BooksHomeScreen(
@@ -179,7 +190,9 @@ fun BooksHomeScreen(
                             fontFamily = SnProFamily,
                             fontWeight = FontWeight.Bold,
                             fontSize = 30.sp,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .semantics { heading() },
                         )
                         RoundBarButton(
                             icon = Icons.Rounded.CreateNewFolder,
@@ -203,7 +216,7 @@ fun BooksHomeScreen(
                         books.isNotEmpty() -> "${books.size} books cached locally"
                         else -> "Your offline-first audiobook library"
                     }
-                    Text(subtitle, color = muted, fontFamily = SnProFamily, fontSize = 13.sp)
+                    Text(subtitle, color = muted, fontFamily = SnProFamily, fontSize = 14.sp, lineHeight = 20.sp)
                 }
             }
 
@@ -240,17 +253,24 @@ fun BooksHomeScreen(
                             val onPrimary = MaterialTheme.colorScheme.onPrimary
                             Box(
                                 modifier = Modifier
+                                    .defaultMinSize(minHeight = 44.dp)
                                     .clip(CircleShape)
                                     .background(if (selected) primary else IosDesign.groupRowBackground(isDark))
-                                    .clickable { filter = entry }
-                                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                                    .border(
+                                        width = 1.dp,
+                                        color = if (selected) primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
+                                        shape = CircleShape,
+                                    )
+                                    .selectable(selected = selected, role = Role.Tab, onClick = { filter = entry })
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                contentAlignment = Alignment.Center,
                             ) {
                                 Text(
                                     text = entry.label,
                                     color = if (selected) onPrimary else ink,
                                     fontFamily = SnProFamily,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    fontSize = 13.sp,
+                                    fontSize = 14.sp,
                                 )
                             }
                         }
@@ -280,6 +300,7 @@ fun BooksHomeScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(20.dp))
                             .background(IosDesign.groupRowBackground(isDark))
+                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f), RoundedCornerShape(20.dp))
                             .padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
@@ -289,6 +310,7 @@ fun BooksHomeScreen(
                             fontFamily = SnProFamily,
                             fontWeight = FontWeight.Bold,
                             fontSize = 19.sp,
+                            modifier = Modifier.semantics { heading() },
                         )
                         Text(
                             text = "Search AudioBookBay or other English sources, paste a magnet/hash, or import a local folder. Books you add stay cached here with zero background scraping.",
@@ -297,7 +319,10 @@ fun BooksHomeScreen(
                             fontSize = 14.sp,
                             lineHeight = 20.sp,
                         )
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
                             if (onOpenSearch != null) {
                                 Button(
                                     onClick = onOpenSearch,
@@ -306,6 +331,7 @@ fun BooksHomeScreen(
                                         contentColor = MaterialTheme.colorScheme.onPrimary,
                                     ),
                                     shape = CircleShape,
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                                 ) {
                                     Text("Search AudioBookBay", fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold)
                                 }
@@ -313,6 +339,9 @@ fun BooksHomeScreen(
                             OutlinedButton(
                                 onClick = { runCatching { folderPicker.launch(null) } },
                                 shape = CircleShape,
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = ink),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                             ) {
                                 Text("Import Folder", fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold)
                             }
@@ -340,6 +369,7 @@ private fun ContinueBannerCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
             .background(IosDesign.groupRowBackground(isDark))
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f), RoundedCornerShape(18.dp))
             .clickable(onClick = onOpen)
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -347,20 +377,20 @@ private fun ContinueBannerCard(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             AsyncImage(
                 model = item.coverUrl,
-                contentDescription = item.title,
+                contentDescription = "${item.title} cover",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .size(56.dp)
+                    .size(58.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant),
             )
-            Column(Modifier.weight(1f)) {
+            Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
                 Text(
                     text = "CONTINUE LISTENING",
                     color = MaterialTheme.colorScheme.primary,
                     fontFamily = SnProFamily,
                     fontWeight = FontWeight.Bold,
-                    fontSize = 10.sp,
+                    fontSize = 11.sp,
                 )
                 Text(
                     text = item.title,
@@ -368,32 +398,37 @@ private fun ContinueBannerCard(
                     fontFamily = SnProFamily,
                     fontWeight = FontWeight.Bold,
                     fontSize = 16.sp,
-                    maxLines = 1,
+                    lineHeight = 21.sp,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
                 val sub = listOfNotNull(
                     item.authors.joinToString(", ").takeIf { it.isNotBlank() },
                     strings.chapter(item.chapterIndex.coerceAtLeast(0) + 1),
                 ).joinToString(" · ")
-                Text(sub, color = muted, fontFamily = SnProFamily, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(sub, color = muted, fontFamily = SnProFamily, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colorScheme.primary)
-                    .clickable(onClick = onResume),
+                    .clickable(onClickLabel = "Resume ${item.title}", onClick = onResume),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = "Resume", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(22.dp))
+                Icon(Icons.Rounded.PlayArrow, contentDescription = "Resume ${item.title}", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(24.dp))
             }
         }
         if (fraction != null) {
             LinearProgressIndicator(
                 progress = { fraction },
-                modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .clip(CircleShape)
+                    .semantics { stateDescription = "${(fraction * 100).toInt()} percent" },
                 color = MaterialTheme.colorScheme.primary,
-                trackColor = ink.copy(alpha = 0.1f),
+                trackColor = ink.copy(alpha = 0.14f),
             )
         }
     }
@@ -419,27 +454,29 @@ private fun LibraryBookCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(IosDesign.groupRowBackground(isDark))
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AsyncImage(
             model = book.coverUrl,
-            contentDescription = book.title,
+            contentDescription = null,
             contentScale = ContentScale.Crop,
             modifier = Modifier
-                .size(54.dp)
+                .size(56.dp)
                 .clip(RoundedCornerShape(10.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant),
         )
         Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
                 text = book.title,
                 color = ink,
                 fontFamily = SnProFamily,
                 fontWeight = FontWeight.SemiBold,
                 fontSize = 15.sp,
+                lineHeight = 20.sp,
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -448,14 +485,18 @@ private fun LibraryBookCard(
                 book.durationMs?.takeIf { it > 0L }?.let { strings.duration(it / 1000L) },
             ).joinToString(" · ")
             if (meta.isNotBlank()) {
-                Text(meta, color = muted, fontFamily = SnProFamily, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(meta, color = muted, fontFamily = SnProFamily, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (isDownloading) {
                 LinearProgressIndicator(
                     progress = { download.progress.coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(CircleShape),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(CircleShape)
+                        .semantics { stateDescription = "${(download.progress * 100).toInt()} percent" },
                     color = MaterialTheme.colorScheme.primary,
-                    trackColor = ink.copy(alpha = 0.1f),
+                    trackColor = ink.copy(alpha = 0.14f),
                 )
                 Text(
                     text = if (download.status == DownloadStatus.CONNECTING) "Connecting…"
@@ -463,7 +504,7 @@ private fun LibraryBookCard(
                     color = MaterialTheme.colorScheme.primary,
                     fontFamily = SnProFamily,
                     fontWeight = FontWeight.Medium,
-                    fontSize = 11.sp,
+                    fontSize = 12.sp,
                 )
             } else {
                 val successColor = appSuccess(isDark)
@@ -472,15 +513,15 @@ private fun LibraryBookCard(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(successColor.copy(alpha = 0.16f))
-                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                                .background(successColor.copy(alpha = 0.18f))
+                                .padding(horizontal = 7.dp, vertical = 3.dp),
                         ) {
                             Text(
                                 text = "Offline",
                                 color = successColor,
                                 fontFamily = SnProFamily,
                                 fontWeight = FontWeight.SemiBold,
-                                fontSize = 10.sp,
+                                fontSize = 11.sp,
                             )
                         }
                     }
@@ -490,7 +531,7 @@ private fun LibraryBookCard(
                             text = "${strings.chapter(progress.chapterIndex.coerceAtLeast(0) + 1)}$pct",
                             color = muted,
                             fontFamily = SnProFamily,
-                            fontSize = 11.sp,
+                            fontSize = 12.sp,
                         )
                     }
                 }
@@ -499,17 +540,17 @@ private fun LibraryBookCard(
         Spacer(Modifier.width(8.dp))
         Box(
             modifier = Modifier
-                .size(36.dp)
+                .size(48.dp)
                 .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.16f))
-                .clickable(onClick = onPlay),
+                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.18f))
+                .clickable(onClickLabel = "Play ${book.title}", onClick = onPlay),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 imageVector = Icons.Rounded.PlayArrow,
-                contentDescription = "Listen",
+                contentDescription = "Play ${book.title}",
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(22.dp),
             )
         }
     }
@@ -524,17 +565,18 @@ private fun RoundBarButton(
 ) {
     Box(
         modifier = Modifier
-            .size(40.dp)
+            .size(48.dp)
             .clip(CircleShape)
             .background(IosDesign.groupRowBackground(isDark))
-            .clickable(onClick = onClick),
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f), CircleShape)
+            .clickable(onClickLabel = description, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             imageVector = icon,
             contentDescription = description,
             tint = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier.size(22.dp),
         )
     }
 }
@@ -545,11 +587,11 @@ internal fun OrangeButton(text: String, modifier: Modifier = Modifier, enabled: 
     val onPrimary = MaterialTheme.colorScheme.onPrimary
     Box(
         modifier
-            .height(40.dp)
+            .defaultMinSize(minHeight = 48.dp)
             .clip(CircleShape)
             .background(if (enabled) primary else primary.copy(alpha = 0.4f))
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 20.dp),
+            .padding(horizontal = 20.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(text, color = onPrimary, fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)

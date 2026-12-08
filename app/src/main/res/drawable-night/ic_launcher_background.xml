@@ -11,10 +11,10 @@
                 android:type="linear"
                 android:startX="0"
                 android:startY="0"
-                android:endX="0"
+                android:endX="108"
                 android:endY="108"
-                android:startColor="#FF1C1C1C"
-                android:endColor="#FF000000" />
+                android:startColor="#FF282A36"
+                android:endColor="#FF191A22" />
         </aapt:attr>
     </path>
 </vector>

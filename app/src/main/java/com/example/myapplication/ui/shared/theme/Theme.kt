@@ -1,6 +1,7 @@
 package com.example.myapplication.ui.shared.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RippleConfiguration
@@ -16,6 +17,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import com.phnem.vetro.R
 
 // Более «строгий»/формальный шрифт (референс — системный SF/Inter-подобный сан-сериф).
@@ -68,8 +70,8 @@ fun OneUiTheme(
             surfaceContainer = DraculaSurface,
             surfaceContainerHigh = DraculaCurrentLine,
             surfaceContainerHighest = DraculaCurrentLine,
-            outline = DraculaCurrentLine,
-            outlineVariant = DraculaComment.copy(alpha = 0.5f),
+            outline = DraculaOutlineBright,
+            outlineVariant = DraculaCurrentLine,
             error = DraculaRed,
             onError = DraculaBackgroundDeep,
         )
@@ -121,9 +123,9 @@ fun OneUiTheme(
             titleLarge = MaterialTheme.typography.titleLarge.copy(fontFamily = SnProFamily),
             titleMedium = MaterialTheme.typography.titleMedium.copy(fontFamily = SnProFamily),
             titleSmall = MaterialTheme.typography.titleSmall.copy(fontFamily = SnProFamily),
-            bodyLarge = MaterialTheme.typography.bodyLarge.copy(fontFamily = SnProFamily),
-            bodyMedium = MaterialTheme.typography.bodyMedium.copy(fontFamily = SnProFamily),
-            bodySmall = MaterialTheme.typography.bodySmall.copy(fontFamily = SnProFamily),
+            bodyLarge = MaterialTheme.typography.bodyLarge.copy(fontFamily = SnProFamily, fontSize = 16.sp, lineHeight = 23.sp),
+            bodyMedium = MaterialTheme.typography.bodyMedium.copy(fontFamily = SnProFamily, fontSize = 14.sp, lineHeight = 20.sp),
+            bodySmall = MaterialTheme.typography.bodySmall.copy(fontFamily = SnProFamily, fontSize = 13.sp, lineHeight = 18.sp),
             labelLarge = MaterialTheme.typography.labelLarge.copy(fontFamily = SnProFamily),
             labelMedium = MaterialTheme.typography.labelMedium.copy(fontFamily = SnProFamily),
             labelSmall = MaterialTheme.typography.labelSmall.copy(fontFamily = SnProFamily)
@@ -132,6 +134,7 @@ fun OneUiTheme(
         CompositionLocalProvider(
             LocalRippleConfiguration provides rippleConfiguration,
             LocalAppDarkTheme provides darkTheme,
+            LocalContentColor provides colors.onBackground,
         ) {
             content()
         }

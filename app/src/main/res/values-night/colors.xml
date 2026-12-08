@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="vetro_window_background">#FF000000</color>
-    <color name="ic_launcher_mark">#FFD9C3AB</color>
-    <color name="ic_launcher_sun">#FFE85002</color>
+    <!-- Matches Dracula dark background -->
+    <color name="vetro_window_background">#FF282A36</color>
+    <color name="ic_launcher_headphones">#FFBD93F9</color>
+    <color name="ic_launcher_accent">#FF8BE9FD</color>
+    <color name="ic_launcher_pages_left">#FFF8F8F2</color>
+    <color name="ic_launcher_pages_right">#FFE4E4F0</color>
+    <color name="ic_launcher_play">#FF644AC9</color>
 </resources>

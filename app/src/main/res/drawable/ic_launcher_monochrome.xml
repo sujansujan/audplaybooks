@@ -1,25 +1,42 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Тематическая иконка (Android 13+) и small icon уведомлений: тот же знак, что в ic_launcher_foreground -->
+<!-- Monochrome adaptive icon (Android 13+) & notification small icon: headphones + open book + play -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <group
-        android:pivotX="878"
-        android:pivotY="389"
-        android:scaleX="0.118125"
-        android:scaleY="0.118125"
-        android:translateX="-825.6875"
-        android:translateY="-333.3125">
-        <path
-            android:fillColor="#FF000000"
-            android:strokeColor="#FF000000"
-            android:strokeWidth="40"
-            android:strokeLineJoin="round"
-            android:pathData="M694,258H774L912,464L904,504L862,520Z" />
-        <path
-            android:fillColor="#FF000000"
-            android:pathData="M940,298a80,80 0,1 0,160 0a80,80 0,1 0,-160 0Z" />
-    </group>
+
+    <!-- Headphones arch -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="5.6"
+        android:strokeLineCap="round"
+        android:pathData="M27,54 A27,27 0 0,1 81,54" />
+
+    <!-- Left earcup -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M26.5,47 C24.0,47 22,49.0 22,51.5 L22,63.5 C22,66.0 24.0,68 26.5,68 C29.5,68 32,65.8 32,63.0 L32,52.0 C32,49.2 29.5,47 26.5,47 Z" />
+
+    <!-- Right earcup -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M81.5,47 C78.5,47 76,49.2 76,52.0 L76,63.0 C76,65.8 78.5,68 81.5,68 C84.0,68 86,66.0 86,63.5 L86,51.5 C86,49.0 84.0,47 81.5,47 Z" />
+
+    <!-- Open book outline -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="3.6"
+        android:strokeLineJoin="round"
+        android:pathData="M36,51.5 Q45,48 54,53.5 Q63,48 72,51.5 L72,74.5 Q63,71.5 54,75.5 Q45,71.5 36,74.5 Z" />
+
+    <!-- Play triangle -->
+    <path
+        android:fillColor="#FF000000"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="2.0"
+        android:strokeLineJoin="round"
+        android:pathData="M49.5,57 L62,63.5 L49.5,70 Z" />
 </vector>

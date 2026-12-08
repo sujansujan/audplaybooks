@@ -6,14 +6,19 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -49,6 +54,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -81,6 +89,7 @@ import com.example.myapplication.ui.shared.theme.isAppInDarkTheme
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 
+@OptIn(ExperimentalLayoutApi::class)
 @UnstableApi
 @Composable
 fun DownloadsScreen(
@@ -201,7 +210,9 @@ fun DownloadsScreen(
                         fontFamily = SnProFamily,
                         fontWeight = FontWeight.Bold,
                         fontSize = 30.sp,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .semantics { heading() },
                     )
                     IconPillButton(
                         icon = Icons.Rounded.Search,
@@ -224,8 +235,9 @@ fun DownloadsScreen(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(18.dp))
                         .background(IosDesign.groupRowBackground(isDark))
+                        .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
                         .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         val successColor = appSuccess(isDark)
@@ -242,7 +254,9 @@ fun DownloadsScreen(
                             fontFamily = SnProFamily,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 15.sp,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier
+                                .weight(1f)
+                                .semantics { heading() },
                         )
                         Box(
                             modifier = Modifier
@@ -250,7 +264,7 @@ fun DownloadsScreen(
                                 .background(
                                     (if (isShared) successColor else warnColor).copy(alpha = 0.16f),
                                 )
-                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
                         ) {
                             Text(
                                 text = if (isShared) "Shared · usable by other apps" else "App-only",
@@ -265,11 +279,15 @@ fun DownloadsScreen(
                         text = folderPath,
                         color = muted,
                         fontFamily = SnProFamily,
-                        fontSize = 12.sp,
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         if (!storageFolder.hasAllFilesAccess() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                             Button(
                                 onClick = {
@@ -286,15 +304,19 @@ fun DownloadsScreen(
                                     contentColor = MaterialTheme.colorScheme.onPrimary,
                                 ),
                                 shape = CircleShape,
+                                modifier = Modifier.defaultMinSize(minHeight = 44.dp),
                             ) {
-                                Text("Grant Storage Access", fontFamily = SnProFamily, fontSize = 12.sp)
+                                Text("Grant Storage Access", fontFamily = SnProFamily, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                             }
                         }
                         OutlinedButton(
                             onClick = { runCatching { folderPicker.launch(null) } },
                             shape = CircleShape,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = ink),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier.defaultMinSize(minHeight = 44.dp),
                         ) {
-                            Text("Choose Folder", fontFamily = SnProFamily, fontSize = 12.sp)
+                            Text("Choose Folder", fontFamily = SnProFamily, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                         }
                     }
                 }
@@ -307,8 +329,10 @@ fun DownloadsScreen(
                         color = ink,
                         fontFamily = SnProFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp,
-                        modifier = Modifier.padding(top = 4.dp),
+                        fontSize = 17.sp,
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .semantics { heading() },
                     )
                 }
                 items(activeItems, key = { "act:${it.variantId}" }) { dl ->
@@ -338,8 +362,10 @@ fun DownloadsScreen(
                         color = ink,
                         fontFamily = SnProFamily,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp,
-                        modifier = Modifier.padding(top = 4.dp),
+                        fontSize = 17.sp,
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .semantics { heading() },
                     )
                 }
                 items(completedItems, key = { "done:${it.variantId}" }) { dl ->
@@ -369,6 +395,7 @@ fun DownloadsScreen(
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(20.dp))
                             .background(IosDesign.groupRowBackground(isDark))
+                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f), RoundedCornerShape(20.dp))
                             .padding(20.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
@@ -378,12 +405,14 @@ fun DownloadsScreen(
                             fontFamily = SnProFamily,
                             fontWeight = FontWeight.Bold,
                             fontSize = 18.sp,
+                            modifier = Modifier.semantics { heading() },
                         )
                         Text(
-                            text = "Search AudioBookBay or other English sources, tap Download to store audiobooks sequentially in your shared folder, and start listening right away.",
+                            text = "Search AudioBookBay or other English sources, tap Listen or Download to store audiobooks sequentially in your shared folder right away.",
                             color = muted,
                             fontFamily = SnProFamily,
-                            fontSize = 13.sp,
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp,
                         )
                         Button(
                             onClick = onOpenSearch,
@@ -392,6 +421,7 @@ fun DownloadsScreen(
                                 contentColor = MaterialTheme.colorScheme.onPrimary,
                             ),
                             shape = CircleShape,
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp),
                         ) {
                             Text("Search Audiobooks", fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold)
                         }
@@ -402,6 +432,7 @@ fun DownloadsScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DownloadItemCard(
     dl: BookDownloadState,
@@ -419,6 +450,7 @@ private fun DownloadItemCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
             .background(IosDesign.groupRowBackground(isDark))
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
             .clickable(onClick = onOpen)
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -429,17 +461,18 @@ private fun DownloadItemCard(
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
-                    .size(54.dp)
+                    .size(56.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant),
             )
-            Column(Modifier.weight(1f)) {
+            Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
                 Text(
                     text = dl.title.ifBlank { dl.variantId },
                     color = ink,
                     fontFamily = SnProFamily,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 15.sp,
+                    lineHeight = 20.sp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -448,7 +481,7 @@ private fun DownloadItemCard(
                         text = dl.author,
                         color = muted,
                         fontFamily = SnProFamily,
-                        fontSize = 12.sp,
+                        fontSize = 13.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -457,17 +490,17 @@ private fun DownloadItemCard(
             if (dl.streamReady || dl.status == DownloadStatus.COMPLETED) {
                 Box(
                     modifier = Modifier
-                        .size(38.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.primary)
-                        .clickable(onClick = onPlay),
+                        .clickable(onClickLabel = "Play ${dl.title.ifBlank { "audiobook" }}", onClick = onPlay),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.PlayArrow,
-                        contentDescription = "Listen",
+                        contentDescription = "Play ${dl.title.ifBlank { "audiobook" }}",
                         tint = MaterialTheme.colorScheme.onPrimary,
-                        modifier = Modifier.size(22.dp),
+                        modifier = Modifier.size(24.dp),
                     )
                 }
             }
@@ -477,23 +510,29 @@ private fun DownloadItemCard(
         val onPrimary = MaterialTheme.colorScheme.onPrimary
         val successColor = appSuccess(isDark)
         val errorColor = appError(isDark)
+        val outlineBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+        val outlinedColors = ButtonDefaults.outlinedButtonColors(contentColor = ink)
 
         when (dl.status) {
             DownloadStatus.CONNECTING -> {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CircularProgressIndicator(color = primary, strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
-                    Text("Connecting & preparing stream…", color = muted, fontFamily = SnProFamily, fontSize = 12.sp, modifier = Modifier.weight(1f))
-                    OutlinedButton(onClick = onDelete, shape = CircleShape) {
-                        Text("Cancel", fontFamily = SnProFamily, fontSize = 12.sp)
+                    CircularProgressIndicator(color = primary, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                    Text("Connecting & preparing stream…", color = muted, fontFamily = SnProFamily, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                    OutlinedButton(onClick = onDelete, shape = CircleShape, border = outlineBorder, colors = outlinedColors, modifier = Modifier.defaultMinSize(minHeight = 44.dp)) {
+                        Text("Cancel", fontFamily = SnProFamily, fontSize = 13.sp)
                     }
                 }
             }
             DownloadStatus.DOWNLOADING -> {
                 LinearProgressIndicator(
                     progress = { dl.progress.coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(CircleShape)
+                        .semantics { stateDescription = "${(dl.progress * 100).toInt()} percent" },
                     color = primary,
-                    trackColor = ink.copy(alpha = 0.12f),
+                    trackColor = ink.copy(alpha = 0.14f),
                 )
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val info = buildString {
@@ -502,56 +541,61 @@ private fun DownloadItemCard(
                         if (dl.speedBytesPerSec > 0L) append(" · ${formatSpeed(dl.speedBytesPerSec)}")
                         if (dl.peers > 0) append(" · ${dl.peers} peers")
                     }
-                    Text(info, color = muted, fontFamily = SnProFamily, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                    Text(info, color = muted, fontFamily = SnProFamily, fontSize = 13.sp, modifier = Modifier.weight(1f))
                     if (dl.streamReady) {
                         Box(
                             modifier = Modifier
                                 .clip(CircleShape)
-                                .background(successColor.copy(alpha = 0.16f))
-                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                                .background(successColor.copy(alpha = 0.18f))
+                                .padding(horizontal = 9.dp, vertical = 4.dp),
                         ) {
                             Text(
                                 text = "Ready to stream",
                                 color = successColor,
                                 fontFamily = SnProFamily,
                                 fontWeight = FontWeight.SemiBold,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                             )
                         }
                     }
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = onPause, shape = CircleShape) {
-                        Text("Pause", fontFamily = SnProFamily, fontSize = 12.sp)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = onPause, shape = CircleShape, border = outlineBorder, colors = outlinedColors, modifier = Modifier.defaultMinSize(minHeight = 44.dp)) {
+                        Text("Pause", fontFamily = SnProFamily, fontSize = 13.sp)
                     }
-                    OutlinedButton(onClick = onDelete, shape = CircleShape) {
-                        Text("Delete", fontFamily = SnProFamily, fontSize = 12.sp)
+                    OutlinedButton(onClick = onDelete, shape = CircleShape, border = outlineBorder, colors = outlinedColors, modifier = Modifier.defaultMinSize(minHeight = 44.dp)) {
+                        Text("Delete", fontFamily = SnProFamily, fontSize = 13.sp)
                     }
                 }
             }
             DownloadStatus.PAUSED -> {
                 LinearProgressIndicator(
                     progress = { dl.progress.coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
-                    color = primary.copy(alpha = 0.55f),
-                    trackColor = ink.copy(alpha = 0.12f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .clip(CircleShape)
+                        .semantics { stateDescription = "Paused at ${(dl.progress * 100).toInt()} percent" },
+                    color = primary.copy(alpha = 0.65f),
+                    trackColor = ink.copy(alpha = 0.14f),
                 )
                 Text(
                     text = "Paused · ${(dl.progress * 100).toInt()}% (${formatSizeMb(dl.downloadedBytes)})",
                     color = muted,
                     fontFamily = SnProFamily,
-                    fontSize = 12.sp,
+                    fontSize = 13.sp,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = onResume,
                         colors = ButtonDefaults.buttonColors(containerColor = primary, contentColor = onPrimary),
                         shape = CircleShape,
+                        modifier = Modifier.defaultMinSize(minHeight = 44.dp),
                     ) {
-                        Text("Resume", fontFamily = SnProFamily, fontSize = 12.sp)
+                        Text("Resume", fontFamily = SnProFamily, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
-                    OutlinedButton(onClick = onDelete, shape = CircleShape) {
-                        Text("Delete", fontFamily = SnProFamily, fontSize = 12.sp)
+                    OutlinedButton(onClick = onDelete, shape = CircleShape, border = outlineBorder, colors = outlinedColors, modifier = Modifier.defaultMinSize(minHeight = 44.dp)) {
+                        Text("Delete", fontFamily = SnProFamily, fontSize = 13.sp)
                     }
                 }
             }
@@ -560,18 +604,19 @@ private fun DownloadItemCard(
                     text = dl.error ?: "Download failed",
                     color = errorColor,
                     fontFamily = SnProFamily,
-                    fontSize = 12.sp,
+                    fontSize = 13.sp,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
                         onClick = onResume,
                         colors = ButtonDefaults.buttonColors(containerColor = primary, contentColor = onPrimary),
                         shape = CircleShape,
+                        modifier = Modifier.defaultMinSize(minHeight = 44.dp),
                     ) {
-                        Text("Retry", fontFamily = SnProFamily, fontSize = 12.sp)
+                        Text("Retry", fontFamily = SnProFamily, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
-                    OutlinedButton(onClick = onDelete, shape = CircleShape) {
-                        Text("Delete", fontFamily = SnProFamily, fontSize = 12.sp)
+                    OutlinedButton(onClick = onDelete, shape = CircleShape, border = outlineBorder, colors = outlinedColors, modifier = Modifier.defaultMinSize(minHeight = 44.dp)) {
+                        Text("Delete", fontFamily = SnProFamily, fontSize = 13.sp)
                     }
                 }
             }
@@ -583,21 +628,21 @@ private fun DownloadItemCard(
                             color = successColor,
                             fontFamily = SnProFamily,
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = 12.sp,
+                            fontSize = 13.sp,
                         )
                         dl.localPath?.let { path ->
                             Text(
                                 text = path,
                                 color = muted,
                                 fontFamily = SnProFamily,
-                                fontSize = 11.sp,
+                                fontSize = 12.sp,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
-                    OutlinedButton(onClick = onDelete, shape = CircleShape) {
-                        Text("Delete", fontFamily = SnProFamily, fontSize = 12.sp)
+                    OutlinedButton(onClick = onDelete, shape = CircleShape, border = outlineBorder, colors = outlinedColors, modifier = Modifier.defaultMinSize(minHeight = 44.dp)) {
+                        Text("Delete", fontFamily = SnProFamily, fontSize = 13.sp)
                     }
                 }
             }
@@ -615,17 +660,18 @@ private fun IconPillButton(
 ) {
     Box(
         modifier = Modifier
-            .size(40.dp)
+            .size(48.dp)
             .clip(CircleShape)
             .background(IosDesign.groupRowBackground(isDark))
-            .clickable(onClick = onClick),
+            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f), CircleShape)
+            .clickable(onClickLabel = contentDescription, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             imageVector = icon,
             contentDescription = contentDescription,
             tint = MaterialTheme.colorScheme.onBackground,
-            modifier = Modifier.size(20.dp),
+            modifier = Modifier.size(22.dp),
         )
     }
 }

@@ -38,6 +38,8 @@ class AudiobookPlayerState {
     val skipSilence: Boolean get() = skipSilenceLevel != 0
     var voiceBoost by mutableStateOf(false)
         internal set
+    var eqPreset by mutableIntStateOf(0)
+        internal set
     var shakeToExtend by mutableStateOf(true)
         internal set
 

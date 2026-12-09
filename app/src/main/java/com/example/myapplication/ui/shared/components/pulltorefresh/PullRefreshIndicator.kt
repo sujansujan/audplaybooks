@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -17,8 +18,6 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.example.myapplication.ui.shared.theme.BrandOrange
-import com.example.myapplication.ui.shared.theme.BrandOrangeBright
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.max
@@ -39,6 +38,8 @@ fun BoxScope.PullRefreshIndicator(
     revealMax: Dp,
     modifier: Modifier = Modifier,
 ) {
+    val primary = MaterialTheme.colorScheme.primary
+    val secondary = MaterialTheme.colorScheme.secondary
     Canvas(
         modifier = modifier
             .align(Alignment.TopCenter)
@@ -64,7 +65,7 @@ fun BoxScope.PullRefreshIndicator(
 
         // Фоновая дорожка кольца.
         drawCircle(
-            color = BrandOrange.copy(alpha = 0.16f),
+            color = primary.copy(alpha = 0.16f),
             radius = ringR,
             center = center,
             style = Stroke(width = strokeW),
@@ -76,8 +77,8 @@ fun BoxScope.PullRefreshIndicator(
                 drawArc(
                     brush = Brush.sweepGradient(
                         0.0f to Color.Transparent,
-                        0.55f to BrandOrange.copy(alpha = 0.15f * committed),
-                        1.0f to BrandOrangeBright.copy(alpha = committed),
+                        0.55f to primary.copy(alpha = 0.15f * committed),
+                        1.0f to secondary.copy(alpha = committed),
                         center = center,
                     ),
                     startAngle = 15f,
@@ -92,7 +93,7 @@ fun BoxScope.PullRefreshIndicator(
             // ---- Пулл: дуга-прогресс от 12 часов + ведущая точка ----
             val sweep = progress * 300f
             drawArc(
-                color = BrandOrange,
+                color = primary,
                 startAngle = -90f,
                 sweepAngle = sweep,
                 useCenter = false,
@@ -103,7 +104,7 @@ fun BoxScope.PullRefreshIndicator(
             if (progress > 0.02f) {
                 val a = (-90f + sweep) * (PI / 180f).toFloat()
                 drawCircle(
-                    color = BrandOrangeBright,
+                    color = secondary,
                     radius = strokeW * 0.9f,
                     center = Offset(center.x + ringR * cos(a), center.y + ringR * sin(a)),
                 )

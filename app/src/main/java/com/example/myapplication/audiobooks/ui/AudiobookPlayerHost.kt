@@ -1,5 +1,8 @@
 package com.example.myapplication.audiobooks.ui
 
+import com.example.myapplication.audiobooks.playback.AudiobookDownloadManager
+import com.example.myapplication.audiobooks.playback.DownloadStatus
+import com.example.myapplication.audiobooks.playback.VoiceEqPreset
 import com.example.myapplication.utils.runSuspendCatching
 import com.example.myapplication.ui.shared.mininotif.MiniNotif
 import com.example.myapplication.ui.shared.mininotif.MiniNotifKind
@@ -182,6 +185,7 @@ fun AudiobookPlayerHost(language: AppLanguage = AppLanguage.EN, modifier: Modifi
 
     val context = LocalContext.current.applicationContext
     val resolver: ManifestResolver = koinInject()
+    val downloadManager: AudiobookDownloadManager = koinInject()
     val state: AudiobookPlayerState = koinInject()
     val repository: AudiobookRepository = koinInject()
     val launcher: AudiobookLauncher = koinInject()
@@ -226,6 +230,7 @@ fun AudiobookPlayerHost(language: AppLanguage = AppLanguage.EN, modifier: Modifi
                 state.sleepRemainingMs = controller.sessionExtras.getLong(AudiobookSessionCommands.REMAINING_MS, -1L)
                 state.skipSilenceLevel = controller.sessionExtras.getInt(AudiobookSessionCommands.SKIP_SILENCE_LEVEL, 0)
                 state.voiceBoost = controller.sessionExtras.getBoolean(AudiobookSessionCommands.VOICE_BOOST, false)
+                state.eqPreset = controller.sessionExtras.getInt(AudiobookSessionCommands.EQ_PRESET, 0)
                 state.shakeToExtend = controller.sessionExtras.getBoolean(AudiobookSessionCommands.SHAKE_TO_EXTEND, true)
                 val noticeSeq = controller.sessionExtras.getInt(AudiobookSessionCommands.SOURCE_NOTICE_SEQ, 0)
                 if (noticeSeq != state.sourceNotice.first) {
@@ -242,7 +247,13 @@ fun AudiobookPlayerHost(language: AppLanguage = AppLanguage.EN, modifier: Modifi
 
     val book = state.book
     val variant = book?.uri?.let(TrackUriCodec::decode)?.variant
-    LaunchedEffect(variant) {
+    val activeDownloadStatus by remember(variant) {
+        kotlinx.coroutines.flow.flow {
+            if (variant == null) emit(null)
+            else downloadManager.downloads.collect { map -> emit(map[variant.value]?.status) }
+        }
+    }.collectAsState(initial = null)
+    LaunchedEffect(variant, activeDownloadStatus) {
         state.timeline = variant?.let { v ->
             runSuspendCatching { resolver.manifest(v).let { BookTimeline(it.tracks, it.chapters) } }.getOrNull()
         }
@@ -1264,6 +1275,61 @@ private fun FullPlayerContent(
                     modifier = Modifier.weight(1f),
                     onClick = { onSheet(PlayerSheet.NARRATION) },
                 )
+            }
+            val currentEq = VoiceEqPreset.fromOrdinal(state.eqPreset)
+            Row(
+                Modifier.fillMaxWidth().padding(top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Text(
+                    text = "EQ",
+                    color = muted,
+                    fontFamily = SnProFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                for (preset in VoiceEqPreset.entries) {
+                    val selected = preset == currentEq
+                    val pillColor = if (selected && preset != VoiceEqPreset.OFF) accent else chipBg
+                    val labelColor = when {
+                        selected && preset != VoiceEqPreset.OFF -> onAccent
+                        selected -> ink
+                        else -> muted
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 32.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) pillColor else chipBg.copy(alpha = 0.55f))
+                            .border(
+                                width = 1.dp,
+                                color = if (selected && preset == VoiceEqPreset.OFF) outline.copy(alpha = 0.7f) else Color.Transparent,
+                                shape = RoundedCornerShape(10.dp),
+                            )
+                            .clickable(enabled = interactive) {
+                                state.eqPreset = preset.ordinal
+                                performHaptic(view, Haptic.Light)
+                                state.controller?.sendCustomCommand(
+                                    AudiobookSessionCommands.setEqPreset,
+                                    android.os.Bundle().apply { putInt(AudiobookSessionCommands.EQ_PRESET, preset.ordinal) },
+                                )
+                            }
+                            .semantics { contentDescription = "Equalizer ${preset.label}" },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = preset.shortLabel,
+                            color = labelColor,
+                            fontFamily = SnProFamily,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
     }

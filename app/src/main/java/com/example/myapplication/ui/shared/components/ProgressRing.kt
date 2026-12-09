@@ -33,9 +33,9 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.example.myapplication.ui.shared.theme.BrandOrange
 import com.example.myapplication.ui.shared.theme.MotionTokens
-import com.example.myapplication.ui.shared.theme.StatusSuccess
+import com.example.myapplication.ui.shared.theme.appSuccess
+import com.example.myapplication.ui.shared.theme.isAppInDarkTheme
 
 /** Цвет кольца: ход (бренд), успех (зелёный) и ошибка. */
 enum class RingTone { Active, Success, Error }
@@ -59,10 +59,12 @@ fun ProgressRing(
         animationSpec = tween(MotionTokens.DurationEmphasizedMillis, easing = LinearOutSlowInEasing),
         label = "ringProgress",
     )
+    val isDark = isAppInDarkTheme()
     val ringColor by animateColorAsState(
         targetValue = when (tone) {
-            RingTone.Active, RingTone.Error -> BrandOrange
-            RingTone.Success -> StatusSuccess
+            RingTone.Active -> MaterialTheme.colorScheme.primary
+            RingTone.Error -> MaterialTheme.colorScheme.error
+            RingTone.Success -> appSuccess(isDark)
         },
         animationSpec = MotionTokens.tweenEmphasized(),
         label = "ringColor",

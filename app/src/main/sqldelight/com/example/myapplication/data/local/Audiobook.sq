@@ -220,6 +220,10 @@ insertBookmark:
 INSERT INTO audiobook_bookmark(id, narration_id, global_ms, chapter_idx, chapter_offset_ms, note, created_at)
 VALUES ?;
 
+upsertBookmark:
+INSERT OR REPLACE INTO audiobook_bookmark(id, narration_id, global_ms, chapter_idx, chapter_offset_ms, note, created_at)
+VALUES ?;
+
 bookmarksByNarration:
 SELECT * FROM audiobook_bookmark WHERE narration_id = ? ORDER BY global_ms;
 

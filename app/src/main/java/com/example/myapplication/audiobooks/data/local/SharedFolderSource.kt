@@ -37,6 +37,7 @@ class SharedFolderSource(
     context: Context,
     private val storageFolder: AudiobookStorageFolder,
 ) : AudiobookSource {
+    private val appContext = context.applicationContext
     data class ScanResult(val imported: Int, val removed: Int)
 
     override val id = SourceId(SOURCE_ID)
@@ -221,10 +222,19 @@ class SharedFolderSource(
                 durationMs = durMs,
                 sizeBytes = file.length(),
             )
-            val label = trackTitle ?: file.nameWithoutExtension
-            val currentStart = startMs ?: 0L
-            chapters += Chapter(idx, label, currentStart, durMs)
-            startMs = if (startMs != null && durMs != null) currentStart + durMs else null
+            val currentStart = startMs
+            if (currentStart != null) {
+                val embedded = EmbeddedChapterReader.readChapters(appContext, file, durMs)
+                if (embedded.isEmpty()) {
+                    val label = trackTitle ?: file.nameWithoutExtension
+                    chapters += Chapter(chapters.size, label, currentStart, durMs)
+                } else {
+                    for (ch in embedded) {
+                        chapters += Chapter(chapters.size, ch.title, currentStart + ch.startMs, ch.durationMs)
+                    }
+                }
+            }
+            startMs = if (currentStart != null && durMs != null) currentStart + durMs else null
         }
 
         val coverFile = dir.listFiles()?.firstOrNull {

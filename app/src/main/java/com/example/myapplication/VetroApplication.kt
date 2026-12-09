@@ -7,7 +7,6 @@ import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
-import com.example.myapplication.di.CATALOG_HTTP
 import com.example.myapplication.di.audiobookModule
 import com.example.myapplication.di.databaseModule
 import com.example.myapplication.network.di.coreNetworkModule
@@ -16,7 +15,6 @@ import okio.Path.Companion.toOkioPath
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.context.GlobalContext
 import org.koin.core.context.startKoin
-import org.koin.core.qualifier.named
 
 class VetroApplication : Application(), SingletonImageLoader.Factory {
 
@@ -38,7 +36,7 @@ class VetroApplication : Application(), SingletonImageLoader.Factory {
                 add(
                     OkHttpNetworkFetcherFactory(
                         callFactory = {
-                            GlobalContext.get().get<OkHttpClient>(named(CATALOG_HTTP))
+                            GlobalContext.get().get<OkHttpClient>()
                         },
                     ),
                 )

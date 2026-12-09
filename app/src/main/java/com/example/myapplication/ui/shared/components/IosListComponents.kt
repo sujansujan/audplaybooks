@@ -2,7 +2,6 @@ package com.example.myapplication.ui.shared.components
 
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.semantics.Role
-import com.example.myapplication.ui.shared.theme.BrandOrange
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState

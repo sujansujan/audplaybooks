@@ -1,5 +1,6 @@
 package com.example.myapplication.audiobooks.torrent
 
+import com.example.myapplication.audiobooks.data.local.EmbeddedChapter
 import com.example.myapplication.audiobooks.data.remote.web.SiteText
 import com.example.myapplication.audiobooks.data.remote.web.SourceHttp
 import com.example.myapplication.audiobooks.domain.model.AudioTrack
@@ -9,6 +10,7 @@ import com.example.myapplication.audiobooks.domain.model.VariantId
 import com.example.myapplication.audiobooks.domain.source.AudiobookSource
 import com.example.myapplication.audiobooks.domain.source.NaturalAudioOrder
 import com.example.myapplication.audiobooks.domain.source.SourceResult
+import java.io.File
 import java.io.IOException
 
 /**
@@ -27,6 +29,7 @@ abstract class TorrentAudiobookSource(
     protected val web: SourceHttp,
     private val engine: TorrentEngine,
     private val nowMs: () -> Long = System::currentTimeMillis,
+    private val localAudioInspector: ((File, Long?) -> Pair<Long?, List<EmbeddedChapter>>)? = null,
 ) : AudiobookSource {
 
     protected abstract suspend fun release(key: String): SourceResult<TorrentRelease>
@@ -49,23 +52,51 @@ abstract class TorrentAudiobookSource(
         val hash = info.infoHash().toHex()
         val sizes = audio.map { files.fileSize(it) }
         val durationsSec = estimate(sizes, release)
+        val tracks = ArrayList<AudioTrack>(audio.size)
+        val chapters = ArrayList<Chapter>(audio.size)
         var start = 0L
+        for ((i, fileIndex) in audio.withIndex()) {
+            val estimatedMs = durationsSec[i] * 1000L
+            val completedFile = if (localAudioInspector != null) {
+                engine.completedAudioFileOnDisk(hash, fileIndex)
+            } else null
+            val inspected = completedFile?.let { file ->
+                runCatching { localAudioInspector?.invoke(file, estimatedMs) }.getOrNull()
+            }
+            val trackDurMs = inspected?.first?.takeIf { it > 0L } ?: estimatedMs
+            val fileName = files.fileName(fileIndex)
+            tracks += AudioTrack(
+                index = i,
+                url = SchemeRoutingDataSource.trackUri(hash, fileIndex),
+                mimeType = TorrentFiles.mimeOf(fileName),
+                durationMs = trackDurMs,
+                sizeBytes = sizes[i],
+            )
+            val embedded = inspected?.second.orEmpty()
+            if (embedded.isEmpty()) {
+                val baseName = fileName.substringBeforeLast('.')
+                chapters += Chapter(
+                    index = chapters.size,
+                    title = SiteText.chapterTitle(baseName) ?: "Chapter ${chapters.size + 1}",
+                    startMs = start,
+                    durationMs = trackDurMs,
+                )
+            } else {
+                for (ch in embedded) {
+                    chapters += Chapter(
+                        index = chapters.size,
+                        title = ch.title,
+                        startMs = start + ch.startMs,
+                        durationMs = ch.durationMs,
+                    )
+                }
+            }
+            start += trackDurMs
+        }
         return MediaManifest(
             variant = variant,
-            tracks = audio.mapIndexed { i, fileIndex ->
-                AudioTrack(
-                    index = i,
-                    url = SchemeRoutingDataSource.trackUri(hash, fileIndex),
-                    mimeType = TorrentFiles.mimeOf(files.fileName(fileIndex)),
-                    durationMs = durationsSec[i] * 1000,
-                    sizeBytes = sizes[i],
-                )
-            },
-            chapters = audio.mapIndexed { i, fileIndex ->
-                val ms = durationsSec[i] * 1000
-                val name = files.fileName(fileIndex).substringBeforeLast('.')
-                Chapter(i, SiteText.chapterTitle(name) ?: "Chapter ${i + 1}", start, ms).also { start += ms }
-            },
+            tracks = tracks,
+            chapters = chapters,
             resolvedAt = nowMs(),
             expiresAt = null,
         )

@@ -39,7 +39,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.example.myapplication.ui.shared.LocalModernUi
 import com.example.myapplication.ui.shared.glassControl
-import com.example.myapplication.ui.shared.theme.BrandOrangeBright
 import com.example.myapplication.ui.shared.theme.MotionTokens
 import com.example.myapplication.utils.Haptic
 import com.example.myapplication.utils.performHaptic
@@ -142,7 +141,7 @@ internal fun BoxScope.DetailsOverflowMenu(
                 MenuRow(
                     icon = item.icon,
                     label = item.label,
-                    tint = if (item.accent) BrandOrangeBright else textColor,
+                    tint = if (item.accent) MaterialTheme.colorScheme.primary else textColor,
                     onClick = {
                         expanded = false
                         item.haptic?.let { performHaptic(view, it) }

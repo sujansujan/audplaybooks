@@ -1,5 +1,6 @@
 package com.example.myapplication.audiobooks.playback
 
+import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 import com.example.myapplication.audiobooks.playback.AudiobookDownloadManager
 import com.example.myapplication.utils.runSuspendCatching
@@ -108,8 +109,10 @@ class AudiobookPlaybackService : MediaLibraryService() {
     private var chapterTimeline: BookTimeline? = null
     private var chapterLoadJob: Job? = null
     private var voiceBoostEnabled = false
+    private var eqPreset = VoiceEqPreset.OFF
     private var shakeToExtendEnabled = true
     private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var equalizer: Equalizer? = null
     private var activeNarrationSpeedKey: String? = null
     private var applyingSavedSpeed = false
     private val handler = Handler(Looper.getMainLooper())
@@ -199,7 +202,7 @@ class AudiobookPlaybackService : MediaLibraryService() {
         }
 
         override fun onAudioSessionIdChanged(audioSessionId: Int) {
-            attachLoudnessEnhancer(audioSessionId)
+            attachAudioEffects(audioSessionId)
         }
 
         override fun onEvents(player: Player, events: Player.Events) {
@@ -269,8 +272,11 @@ class AudiobookPlaybackService : MediaLibraryService() {
         })
         applySilenceLevel(savedSilenceLevel())
         voiceBoostEnabled = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(AudiobookSessionCommands.VOICE_BOOST, false)
+        eqPreset = VoiceEqPreset.fromOrdinal(
+            getSharedPreferences(PREFS, MODE_PRIVATE).getInt(AudiobookSessionCommands.EQ_PRESET, 0),
+        )
         shakeToExtendEnabled = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(AudiobookSessionCommands.SHAKE_TO_EXTEND, true)
-        attachLoudnessEnhancer(player.audioSessionId)
+        attachAudioEffects(player.audioSessionId)
         sleepTimer = SleepTimerController(player, context = this) { remaining ->
             sleepRemainingMs = remaining ?: -1L
             publishSessionState()
@@ -479,6 +485,8 @@ class AudiobookPlaybackService : MediaLibraryService() {
         saveAll()
         runCatching { loudnessEnhancer?.release() }
         loudnessEnhancer = null
+        runCatching { equalizer?.release() }
+        equalizer = null
         player.removeListener(playerListener)
         session.release()
         player.release()
@@ -490,6 +498,7 @@ class AudiobookPlaybackService : MediaLibraryService() {
         putBoolean(AudiobookSessionCommands.SKIP_SILENCE, silence.level != SilenceLevel.OFF)
         putInt(AudiobookSessionCommands.SKIP_SILENCE_LEVEL, silence.level.ordinal)
         putBoolean(AudiobookSessionCommands.VOICE_BOOST, voiceBoostEnabled)
+        putInt(AudiobookSessionCommands.EQ_PRESET, eqPreset.ordinal)
         putBoolean(AudiobookSessionCommands.SHAKE_TO_EXTEND, shakeToExtendEnabled)
         putString(AudiobookSessionCommands.SOURCE_NOTICE, sourceNotice)
         putInt(AudiobookSessionCommands.SOURCE_NOTICE_SEQ, sourceNoticeSeq)
@@ -520,6 +529,11 @@ class AudiobookPlaybackService : MediaLibraryService() {
         if (::session.isInitialized) session.setSessionExtras(sessionState())
     }
 
+    private fun attachAudioEffects(audioSessionId: Int) {
+        attachLoudnessEnhancer(audioSessionId)
+        attachEqualizer(audioSessionId)
+    }
+
     private fun attachLoudnessEnhancer(audioSessionId: Int) {
         if (audioSessionId == androidx.media3.common.C.AUDIO_SESSION_ID_UNSET) return
         runCatching { loudnessEnhancer?.release() }
@@ -529,6 +543,42 @@ class AudiobookPlaybackService : MediaLibraryService() {
                 enabled = voiceBoostEnabled
             }
         }.getOrNull()
+    }
+
+    private fun attachEqualizer(audioSessionId: Int) {
+        if (audioSessionId == androidx.media3.common.C.AUDIO_SESSION_ID_UNSET) return
+        runCatching { equalizer?.release() }
+        equalizer = runCatching {
+            Equalizer(0, audioSessionId).also { applyEqualizerPreset(it, eqPreset) }
+        }.getOrNull()
+    }
+
+    private fun applyEqualizerPreset(eq: Equalizer, preset: VoiceEqPreset) {
+        val bands = eq.numberOfBands
+        val range = eq.bandLevelRange
+        val minMb = range.getOrElse(0) { -1500 }
+        val maxMb = range.getOrElse(1) { 1500 }
+        for (bandIdx in 0 until bands) {
+            val band = bandIdx.toShort()
+            // Android Equalizer.getCenterFreq returns milliHertz.
+            val centerHz = eq.getCenterFreq(band) / 1000
+            val gainMb = VoiceEqPreset.bandGainMb(preset, centerHz, minMb, maxMb)
+            eq.setBandLevel(band, gainMb)
+        }
+        eq.enabled = preset != VoiceEqPreset.OFF
+    }
+
+    private fun setEqPreset(preset: VoiceEqPreset) {
+        eqPreset = preset
+        val eq = equalizer
+        if (eq == null) {
+            attachEqualizer(player.audioSessionId)
+        } else {
+            runCatching { applyEqualizerPreset(eq, preset) }
+        }
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+            .putInt(AudiobookSessionCommands.EQ_PRESET, preset.ordinal).apply()
+        publishSessionState()
     }
 
     private fun setVoiceBoost(enabled: Boolean) {
@@ -701,6 +751,7 @@ class AudiobookPlaybackService : MediaLibraryService() {
                 .add(AudiobookSessionCommands.cancelSleepTimer)
                 .add(AudiobookSessionCommands.setSkipSilence)
                 .add(AudiobookSessionCommands.setVoiceBoost)
+                .add(AudiobookSessionCommands.setEqPreset)
                 .add(AudiobookSessionCommands.setShakeToExtend)
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
@@ -753,6 +804,9 @@ class AudiobookPlaybackService : MediaLibraryService() {
                 }
                 AudiobookSessionCommands.setVoiceBoost.customAction -> {
                     setVoiceBoost(args.getBoolean(AudiobookSessionCommands.VOICE_BOOST, false))
+                }
+                AudiobookSessionCommands.setEqPreset.customAction -> {
+                    setEqPreset(VoiceEqPreset.fromOrdinal(args.getInt(AudiobookSessionCommands.EQ_PRESET, 0)))
                 }
                 AudiobookSessionCommands.setShakeToExtend.customAction -> {
                     setShakeToExtend(args.getBoolean(AudiobookSessionCommands.SHAKE_TO_EXTEND, true))

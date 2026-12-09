@@ -6,11 +6,7 @@ import android.content.Intent
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import androidx.documentfile.provider.DocumentFile
-import androidx.media3.common.C
-import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.extractor.metadata.Chapter as MediaChapter
-import androidx.media3.inspector.MetadataRetriever
 import com.example.myapplication.audiobooks.domain.model.AudioTrack
 import com.example.myapplication.audiobooks.domain.model.Chapter
 import com.example.myapplication.audiobooks.domain.model.MediaManifest
@@ -24,7 +20,6 @@ import java.io.FileNotFoundException
 import java.security.MessageDigest
 import java.util.Base64
 import java.util.UUID
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -313,30 +308,8 @@ class LocalFolderSource(private val context: Context) : ManifestSource {
                 retriever.release()
             }
         }
-        val embedded = if (name.substringAfterLast('.', "").lowercase() in CHAPTER_FORMATS) {
-            runCatching { inspectChapters(uri) }.getOrDefault(emptyList())
-        } else emptyList()
+        val embedded = EmbeddedChapterReader.readChapters(context, uri, name, durationMs)
         return AudioMetadata(durationMs, title, embedded)
-    }
-
-    private fun inspectChapters(uri: Uri): List<EmbeddedChapter> {
-        MetadataRetriever.Builder(context, MediaItem.fromUri(uri)).build().use { retriever ->
-            val groups = retriever.retrieveTrackGroups().get(INSPECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-            val found = ArrayList<EmbeddedChapter>()
-            for (groupIndex in 0 until groups.length) {
-                val group = groups[groupIndex]
-                for (formatIndex in 0 until group.length) {
-                    val entries = group.getFormat(formatIndex).metadata?.getEntriesOfType(MediaChapter::class.java).orEmpty()
-                    for (entry in entries) {
-                        val start = entry.startTimeMs
-                        if (start == C.TIME_UNSET || start < 0) continue
-                        val end = entry.endTimeMs.takeIf { it != C.TIME_UNSET && it >= start }
-                        found += EmbeddedChapter(entry.title?.value?.takeIf { it.isNotBlank() } ?: "Chapter ${found.size + 1}", start, end?.minus(start))
-                    }
-                }
-            }
-            return found.distinctBy { it.startMs }.sortedBy { it.startMs }
-        }
     }
 
     private fun encode(treeUri: Uri, bookUri: Uri): VariantId =
@@ -356,7 +329,6 @@ class LocalFolderSource(private val context: Context) : ManifestSource {
         String(Base64.getUrlDecoder().decode(value), Charsets.UTF_8)
 
     private data class AudioMetadata(val durationMs: Long?, val title: String?, val chapters: List<EmbeddedChapter>)
-    private data class EmbeddedChapter(val title: String, val startMs: Long, val durationMs: Long?)
 
     internal companion object {
         const val PREFIX = "local:"
@@ -364,9 +336,7 @@ class LocalFolderSource(private val context: Context) : ManifestSource {
         const val MAX_BOOKS = 100
         const val MAX_TRACKS = 200
         const val MAX_DEPTH = 1
-        const val INSPECT_TIMEOUT_SECONDS = 15L
         val AUDIO_EXTENSIONS = setOf("mp3", "m4b", "m4a", "aac", "ogg", "opus", "flac", "wav")
-        val CHAPTER_FORMATS = setOf("mp3", "m4b", "m4a")
         val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp")
         val COVER_NAMES = listOf("cover", "folder", "front", "artwork")
         const val MAX_EMBEDDED_ART_BYTES = 8 * 1024 * 1024

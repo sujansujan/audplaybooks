@@ -30,8 +30,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.unit.dp
-import com.example.myapplication.ui.shared.theme.BrandOrange
 import com.kyant.backdrop.backdrops.layerBackdrop
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.kyant.backdrop.drawBackdrop
@@ -62,9 +62,9 @@ import com.kyant.backdrop.effects.vibrancy
 fun LiquidGlassTrack(
     fraction: Float,
     modifier: Modifier = Modifier,
-    accent: Color = BrandOrange,
-    trackColor: Color = Color.White.copy(alpha = 0.16f),
-    tickColor: Color = Color.White.copy(alpha = 0.22f),
+    accent: Color = MaterialTheme.colorScheme.primary,
+    trackColor: Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f),
+    tickColor: Color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f),
     trackHeight: Dp = 26.dp,
     thumbWidth: Dp = 46.dp,
     ticks: Int = 0,

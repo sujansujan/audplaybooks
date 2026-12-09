@@ -52,5 +52,16 @@ class TorrentReleaseCache(
         }
     }
 
+    suspend fun exportAll(): Map<String, CachedTorrentRelease> {
+        store.ensureLoaded()
+        return store.value
+    }
+
+    suspend fun importAll(entries: Map<String, CachedTorrentRelease>) {
+        if (entries.isEmpty()) return
+        store.ensureLoaded()
+        store.update { current -> entries + current }
+    }
+
     private fun cacheKey(source: SourceId, key: String): String = "${source.value}:$key"
 }

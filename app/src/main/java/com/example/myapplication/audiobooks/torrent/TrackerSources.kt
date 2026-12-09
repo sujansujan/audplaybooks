@@ -1,5 +1,6 @@
 package com.example.myapplication.audiobooks.torrent
 
+import com.example.myapplication.audiobooks.data.local.EmbeddedChapter
 import com.example.myapplication.audiobooks.data.remote.web.SiteText
 import com.example.myapplication.audiobooks.data.remote.web.SourceHttp
 import com.example.myapplication.audiobooks.data.remote.web.mapOk
@@ -12,6 +13,7 @@ import com.example.myapplication.audiobooks.domain.source.SourceBookRef
 import com.example.myapplication.audiobooks.domain.source.SourceId
 import com.example.myapplication.audiobooks.domain.source.SourceResult
 import com.example.myapplication.audiobooks.domain.source.SourceShelf
+import java.io.File
 import java.net.URLEncoder
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -63,7 +65,8 @@ class AudioBookBaySource(
     engine: TorrentEngine,
     private val releaseCache: TorrentReleaseCache? = null,
     private val baseUrls: () -> List<String> = { DEFAULT_MIRRORS },
-) : TorrentAudiobookSource(web, engine) {
+    localAudioInspector: ((File, Long?) -> Pair<Long?, List<EmbeddedChapter>>)? = null,
+) : TorrentAudiobookSource(web, engine, localAudioInspector = localAudioInspector) {
     override val id = SourceId("audiobookbay")
     override val displayName = "AudioBookBay"
     override val languages = setOf(BookLanguage.EN)
@@ -197,7 +200,8 @@ class PirateBaySource(
     web: SourceHttp,
     engine: TorrentEngine,
     private val releaseCache: TorrentReleaseCache? = null,
-) : TorrentAudiobookSource(web, engine) {
+    localAudioInspector: ((File, Long?) -> Pair<Long?, List<EmbeddedChapter>>)? = null,
+) : TorrentAudiobookSource(web, engine, localAudioInspector = localAudioInspector) {
     override val id = SourceId("piratebay")
     override val displayName = "The Pirate Bay"
     override val languages = setOf(BookLanguage.EN)
@@ -244,7 +248,8 @@ class MagnetTorrentSource(
     web: SourceHttp,
     private val engine: TorrentEngine,
     private val releaseCache: TorrentReleaseCache,
-) : TorrentAudiobookSource(web, engine) {
+    localAudioInspector: ((File, Long?) -> Pair<Long?, List<EmbeddedChapter>>)? = null,
+) : TorrentAudiobookSource(web, engine, localAudioInspector = localAudioInspector) {
     override val id = SourceId("magnet")
     override val displayName = "Magnet / Torrent"
     override val languages = setOf(BookLanguage.EN)

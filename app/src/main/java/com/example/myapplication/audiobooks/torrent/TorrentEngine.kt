@@ -498,6 +498,39 @@ class TorrentEngine(
     fun fileOnDisk(handle: TorrentHandle, index: Int): File =
         File(handle.savePath(), handle.torrentFile().files().filePath(index))
 
+    /**
+     * Returns the on-disk file for [fileIndex] only when that file has finished downloading and is
+     * non-empty, making it safe to inspect embedded metadata/chapters (e.g. `.m4b` `moov` atoms).
+     */
+    fun completedAudioFileOnDisk(hash: String, fileIndex: Int): File? {
+        val hex = hash.lowercase()
+        val parsed = runCatching { Sha1Hash.parseHex(hex) }.getOrNull()
+        val handle = parsed?.let { session.find(it)?.takeIf { h -> h.isValid } }
+        val info = runCatching { handle?.torrentFile() }.getOrNull() ?: cached(hex) ?: return null
+        val files = info.files()
+        if (fileIndex !in 0 until info.numFiles()) return null
+        val expectedSize = files.fileSize(fileIndex)
+        if (expectedSize <= 0L) return null
+        val isFileDone = if (handle != null) {
+            val status = handle.status()
+            if (status.isFinished) {
+                true
+            } else {
+                val progress = runCatching { handle.fileProgress() }.getOrNull()
+                progress != null && fileIndex < progress.size && progress[fileIndex] >= expectedSize
+            }
+        } else {
+            snapshot(hex)?.isFinished == true
+        }
+        if (!isFileDone) return null
+        val baseDir = handle?.savePath()?.takeIf { it.isNotBlank() }?.let(::File)
+            ?: savedPaths[hex]?.let(::File)?.takeIf { it.isDirectory }
+            ?: File(root, hex).takeIf { it.isDirectory }
+            ?: return null
+        val candidate = File(baseDir, files.filePath(fileIndex))
+        return candidate.takeIf { it.isFile && it.length() >= expectedSize }
+    }
+
     fun isPinned(hash: String): Boolean = hash.lowercase() in pinnedHashes
 
     /** Раздача скачана целиком — её можно слушать без сети. */

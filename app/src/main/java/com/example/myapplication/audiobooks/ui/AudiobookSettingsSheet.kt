@@ -59,7 +59,11 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
+import com.example.myapplication.audiobooks.data.AudiobookBackupManager
 import com.example.myapplication.audiobooks.data.AudiobookRepository
+import java.text.DateFormat
+import java.util.Date
+import java.util.Locale
 import com.example.myapplication.audiobooks.data.local.AudiobookStorageFolder
 import com.example.myapplication.audiobooks.data.local.SharedFolderSource
 import com.example.myapplication.audiobooks.integration.NocturneAutoDownloadService
@@ -97,6 +101,7 @@ fun AudiobookSettingsSheet(
     val storageFolder: AudiobookStorageFolder = koinInject()
     val sharedFolderSource: SharedFolderSource = koinInject()
     val repository: AudiobookRepository = koinInject()
+    val backupManager: AudiobookBackupManager = koinInject()
     val nocturnePrefs: NocturneBridgePrefs = koinInject()
     val folderPath by storageFolder.folderPath.collectAsStateWithLifecycle()
     val isShared by storageFolder.isSharedAccessible.collectAsStateWithLifecycle()
@@ -122,6 +127,8 @@ fun AudiobookSettingsSheet(
 
     var totalBytes by remember { mutableLongStateOf(downloadManager.totalStorageBytes()) }
     var nocturneInstalled by remember { mutableStateOf(NocturneBridgePrefs.isNocturneInstalled(context)) }
+    var backupInfo by remember { mutableStateOf(backupManager.existingBackupInfo()) }
+    var backupBusy by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         nocturnePrefs.refreshPendingCount()
@@ -146,9 +153,30 @@ fun AudiobookSettingsSheet(
         if (uri == null) return@rememberLauncherForActivityResult
         val resolved = storageFolder.resolveTreeUriToFile(uri)
         if (resolved != null && storageFolder.setCustomFolder(resolved)) {
+            backupInfo = backupManager.existingBackupInfo()
             MiniNotif.show(context, "Folder updated: ${resolved.absolutePath}")
         } else {
             MiniNotif.show(context, "Grant All-Files access first to write to a custom folder")
+        }
+    }
+
+    val backupFilePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null || backupBusy) return@rememberLauncherForActivityResult
+        backupBusy = true
+        scope.launch {
+            val result = backupManager.restoreFromUri(uri)
+            backupBusy = false
+            result.onSuccess { summary ->
+                MiniNotif.show(
+                    context,
+                    "Restored ${summary.worksRestored} books · ${summary.progressRestored} positions · ${summary.bookmarksRestored} bookmarks",
+                    long = true,
+                )
+            }.onFailure { err ->
+                MiniNotif.show(context, "Restore failed: ${err.message ?: "invalid backup"}")
+            }
         }
     }
 
@@ -514,6 +542,105 @@ fun AudiobookSettingsSheet(
                         modifier = Modifier.defaultMinSize(minHeight = 44.dp),
                     ) {
                         Text("Clear All", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    }
+                }
+            }
+
+            // Backup & Restore
+            SectionCard(isDark) {
+                Text(
+                    text = "Backup & Restore",
+                    fontFamily = SnProFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    color = ink,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(
+                    text = "Saves your library, listening positions, bookmarks, magnet links, and audio settings to ${AudiobookBackupManager.BACKUP_FILENAME} in your shared folder.",
+                    color = muted,
+                    fontFamily = SnProFamily,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                )
+                val info = backupInfo
+                if (info != null) {
+                    val whenStr = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, Locale.getDefault())
+                        .format(Date(info.lastModifiedMs))
+                    val kb = (info.sizeBytes / 1024L).coerceAtLeast(1L)
+                    Text(
+                        text = "Last backup: $whenStr ($kb KB)",
+                        color = primary,
+                        fontFamily = SnProFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 12.sp,
+                    )
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        enabled = !backupBusy,
+                        onClick = {
+                            backupBusy = true
+                            scope.launch {
+                                val res = backupManager.exportToSharedFolder()
+                                backupBusy = false
+                                backupInfo = backupManager.existingBackupInfo()
+                                res.onSuccess { summary ->
+                                    MiniNotif.show(
+                                        context,
+                                        "Backed up ${summary.worksCount} books · ${summary.bookmarksCount} bookmarks",
+                                        long = true,
+                                    )
+                                }.onFailure { err ->
+                                    MiniNotif.show(context, "Backup failed: ${err.message ?: "error"}")
+                                }
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = primary, contentColor = onPrimary),
+                        shape = CircleShape,
+                        modifier = Modifier.defaultMinSize(minHeight = 44.dp),
+                    ) {
+                        Text("Backup Now", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    if (info != null) {
+                        OutlinedButton(
+                            enabled = !backupBusy,
+                            onClick = {
+                                backupBusy = true
+                                scope.launch {
+                                    val res = backupManager.restoreFromSharedFolder()
+                                    backupBusy = false
+                                    res.onSuccess { summary ->
+                                        MiniNotif.show(
+                                            context,
+                                            "Restored ${summary.worksRestored} books · ${summary.progressRestored} positions · ${summary.bookmarksRestored} bookmarks",
+                                            long = true,
+                                        )
+                                    }.onFailure { err ->
+                                        MiniNotif.show(context, "Restore failed: ${err.message ?: "error"}")
+                                    }
+                                }
+                            },
+                            shape = CircleShape,
+                            border = outlineBorder,
+                            colors = outlinedColors,
+                            modifier = Modifier.defaultMinSize(minHeight = 44.dp),
+                        ) {
+                            Text("Restore", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                    OutlinedButton(
+                        enabled = !backupBusy,
+                        onClick = { backupFilePicker.launch(arrayOf("application/json", "*/*")) },
+                        shape = CircleShape,
+                        border = outlineBorder,
+                        colors = outlinedColors,
+                        modifier = Modifier.defaultMinSize(minHeight = 44.dp),
+                    ) {
+                        Text("Restore File…", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     }
                 }
             }

@@ -563,7 +563,11 @@ class AudiobookDownloadManager(
         while (scope.isActive) {
             val snap = torrents.snapshot(hash) ?: break
             publishTorrentSnapshot(key, snap, title, author, coverUrl, source, bookKey)
-            if (snap.isFinished || snap.isPaused) break
+            if (snap.isFinished) {
+                resolver.invalidate(VariantId(key))
+                break
+            }
+            if (snap.isPaused) break
             delay(POLL_MS)
         }
     }

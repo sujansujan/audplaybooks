@@ -42,7 +42,6 @@ class BooksHomeViewModel(
     val scanningShared: StateFlow<Boolean> = _scanningShared.asStateFlow()
 
     init {
-        viewModelScope.launch { runSuspendCatching { adder.attachPending() } }
         viewModelScope.launch { scanSharedFolder() }
     }
 

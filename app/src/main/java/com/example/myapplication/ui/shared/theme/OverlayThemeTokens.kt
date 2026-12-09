@@ -164,7 +164,7 @@ internal object OverlayThemeTokens {
      * ([FavoriteGold] = #FFD600). Роли разные, но в одном экране они соседствуют — если это
      * начнёт путать, разводить надо один из двух, а не оба.
      */
-    val AccentOrange = BrandOrange
+    val AccentOrange = DraculaPurple
     val AccentBlue = Color(0xFF0A84FF)
     val AccentYellow = Color(0xFFFFD60A)
     val AccentPurple = Color(0xFFBF5AF2)

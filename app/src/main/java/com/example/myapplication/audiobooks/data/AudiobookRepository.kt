@@ -523,6 +523,27 @@ class AudiobookRepository(
 
     suspend fun listenedSince(sinceMs: Long): Long = io { q.listenedSince(sinceMs).executeAsOne() }
 
+    suspend fun variantsOfSource(sourceId: String): List<Pair<VariantId, WorkId>> = io {
+        q.variantsBySource(sourceId).executeAsList().map { VariantId(it.variant_id) to WorkId(it.work_id) }
+    }
+
+    suspend fun variantIdsOfWork(workId: WorkId): List<VariantId> = io {
+        q.variantsByWork(workId.value).executeAsList().map(::VariantId)
+    }
+
+    /** Deletes a work and all its child rows (narrations, variants, chapters, progress, bookmarks, sessions). */
+    suspend fun deleteWork(workId: WorkId) = withContext(NonCancellable + Dispatchers.IO) {
+        q.transaction {
+            q.deleteChaptersByWork(workId.value)
+            q.deleteVariantsByWork(workId.value)
+            q.deleteBookmarksByWork(workId.value)
+            q.deleteListenSessionsByWork(workId.value)
+            q.deleteProgressByWork(workId.value)
+            q.deleteNarrationsByWork(workId.value)
+            q.deleteWork(workId.value)
+        }
+    }
+
     private fun decode(value: String): List<String> = runCatching { json.decodeFromString<List<String>>(value) }
         .getOrDefault(emptyList())
 

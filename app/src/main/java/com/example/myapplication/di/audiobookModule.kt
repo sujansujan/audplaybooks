@@ -9,6 +9,7 @@ import com.example.myapplication.audiobooks.catalog.BookCatalogConfig
 import com.example.myapplication.audiobooks.catalog.BookIndexStore
 import com.example.myapplication.audiobooks.catalog.access.CatalogAccess
 import com.example.myapplication.audiobooks.catalog.access.CatalogAuthInterceptor
+import com.example.myapplication.audiobooks.data.AudiobookDeleter
 import com.example.myapplication.audiobooks.data.AudiobookMarkerStore
 import com.example.myapplication.audiobooks.data.AudiobookRepository
 import com.example.myapplication.audiobooks.data.BookCoverManager
@@ -176,18 +177,10 @@ val audiobookModule = module {
         AudiobookDownloadManager(ctx, get(), get(), get(), get(), get(), get(), isWifi = { NetworkState.isUnmeteredWifi(ctx) })
     }
     single { AudiobookLauncher(androidContext(), get(named(AUDIOBOOK_SOURCES)), get(), get(), get(), get(), get(), downloadManager = get()) }
-    single {
-        LocalLibraryImporter(
-            local = get(),
-            resolver = get(),
-            search = get(),
-            sources = get(named(AUDIOBOOK_SOURCES)),
-            repository = get(),
-            coverFinder = get(),
-        )
-    }
+    single { LocalLibraryImporter(get(), get(), get(), get(named(AUDIOBOOK_SOURCES)), get(), get()) }
+    single { AudiobookDeleter(get(), get(), get(), get(), get()) }
 
-    viewModel { BooksHomeViewModel(get(), get(), get(), get(), get(), sharedFolderSource = get(), downloadManager = get()) }
+    viewModel { BooksHomeViewModel(get(), get(), get(), get(), get(), sharedFolderSource = get(), downloadManager = get(), deleter = get()) }
     viewModel { (source: String, key: String, title: String) ->
         BookDetailsViewModel(
             source,
@@ -204,6 +197,7 @@ val audiobookModule = module {
             downloadManager = get(),
             nocturnePrefs = get(),
             markerStore = get(),
+            deleter = get(),
             language = { com.example.myapplication.network.AppLanguage.EN },
         )
     }

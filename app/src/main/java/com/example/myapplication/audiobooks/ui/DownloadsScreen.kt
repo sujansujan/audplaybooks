@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -43,11 +44,14 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,6 +72,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
 import coil3.compose.AsyncImage
+import com.example.myapplication.audiobooks.data.AudiobookDeleter
 import com.example.myapplication.audiobooks.data.AudiobookRepository
 import com.example.myapplication.audiobooks.data.local.AudiobookStorageFolder
 import com.example.myapplication.audiobooks.domain.model.VariantId
@@ -105,6 +110,7 @@ fun DownloadsScreen(
     val storageFolder: AudiobookStorageFolder = koinInject()
     val launcher: AudiobookLauncher = koinInject()
     val repository: AudiobookRepository = koinInject()
+    val deleter: AudiobookDeleter = koinInject()
     val downloadsMap by downloadManager.downloads.collectAsStateWithLifecycle()
     val folderPath by storageFolder.folderPath.collectAsStateWithLifecycle()
     val isShared by storageFolder.isSharedAccessible.collectAsStateWithLifecycle()
@@ -113,16 +119,47 @@ fun DownloadsScreen(
     val isDark = isAppInDarkTheme()
     val ink = MaterialTheme.colorScheme.onBackground
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    var pendingDeleteDl by remember { mutableStateOf<BookDownloadState?>(null) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val obs = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 storageFolder.refreshState()
+                scope.launch { downloadManager.pruneDeletedFromDisk() }
             }
         }
         lifecycleOwner.lifecycle.addObserver(obs)
         onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+    }
+
+    pendingDeleteDl?.let { target ->
+        val label = target.title.ifBlank { target.variantId }
+        AlertDialog(
+            onDismissRequest = { pendingDeleteDl = null },
+            title = { Text("Delete audiobook files?") },
+            text = { Text("Delete \"$label\" files from storage and remove it from your library?") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val vid = VariantId(target.variantId)
+                        pendingDeleteDl = null
+                        scope.launch {
+                            val workId = repository.localBook(vid)?.opened?.workId
+                            if (workId != null) {
+                                deleter.deleteBook(workId, deleteLocalFiles = true)
+                            } else {
+                                downloadManager.deleteDownloadBlocking(vid)
+                            }
+                            MiniNotif.show(context, "Deleted \"$label\"")
+                        }
+                    },
+                ) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteDl = null }) { Text("Cancel") }
+            },
+        )
     }
 
     val folderPicker = rememberLauncherForActivityResult(
@@ -360,7 +397,7 @@ fun DownloadsScreen(
                         onPlay = { playItem(dl) },
                         onPause = { downloadManager.pauseDownload(VariantId(dl.variantId)) },
                         onResume = { resumeItem(dl) },
-                        onDelete = { downloadManager.deleteDownload(VariantId(dl.variantId)) },
+                        onDelete = { pendingDeleteDl = dl },
                         onPinFullBook = { pinFullBookItem(dl) },
                     )
                 }
@@ -394,7 +431,7 @@ fun DownloadsScreen(
                         onPlay = { playItem(dl) },
                         onPause = {},
                         onResume = {},
-                        onDelete = { downloadManager.deleteDownload(VariantId(dl.variantId)) },
+                        onDelete = { pendingDeleteDl = dl },
                         onPinFullBook = {},
                     )
                 }

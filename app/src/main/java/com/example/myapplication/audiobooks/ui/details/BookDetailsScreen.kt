@@ -36,6 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bookmark
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material3.AlertDialog
@@ -138,11 +139,43 @@ fun BookDetailsScreen(
 
     var selectedTab by remember(source, key) { mutableStateOf(DetailsTab.DETAILS) }
     var menuExpanded by remember { mutableStateOf(false) }
+    var confirmDeleteBook by remember { mutableStateOf(false) }
 
     val book = state.details?.book
     val shownTitle = book?.title ?: title
     val shownCover = state.cover ?: book?.coverUrl ?: cover ?: state.work?.coverUrl
     val context = LocalContext.current
+
+    if (confirmDeleteBook) {
+        val isSafOnly = state.source == LOCAL_SOURCE_ID
+        AlertDialog(
+            onDismissRequest = { confirmDeleteBook = false },
+            title = { Text("Delete audiobook?") },
+            text = {
+                Text(
+                    if (!isSafOnly) {
+                        "Remove \"$shownTitle\" from your library and delete its audio files from storage?"
+                    } else {
+                        "Remove \"$shownTitle\" from your AudPlayBooks library?"
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmDeleteBook = false
+                        viewModel.deleteBook(deleteFiles = !isSafOnly) {
+                            MiniNotif.show(context, "Deleted \"$shownTitle\"")
+                            onBack()
+                        }
+                    },
+                ) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteBook = false }) { Text("Cancel") }
+            },
+        )
+    }
     val galleryPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { picked ->
         if (picked != null) viewModel.importCover(picked)
     }
@@ -167,6 +200,9 @@ fun BookDetailsScreen(
                 }
                 Spacer(Modifier.weight(1f))
                 if (state.opened != null) {
+                    IconButton(onClick = { confirmDeleteBook = true }) {
+                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete audiobook", tint = onBg)
+                    }
                     Box {
                         IconButton(onClick = { menuExpanded = true }) {
                             Icon(Icons.Rounded.MoreVert, contentDescription = menu.more, tint = onBg)
@@ -191,6 +227,10 @@ fun BookDetailsScreen(
                                     onClick = { menuExpanded = false; viewModel.rejectSource() },
                                 )
                             }
+                            DropdownMenuItem(
+                                text = { Text("Delete audiobook", color = MaterialTheme.colorScheme.error) },
+                                onClick = { menuExpanded = false; confirmDeleteBook = true },
+                            )
                         }
                     }
                 }

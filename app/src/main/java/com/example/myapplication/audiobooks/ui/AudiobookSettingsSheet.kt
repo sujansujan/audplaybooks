@@ -441,15 +441,21 @@ fun AudiobookSettingsSheet(
                         onClick = {
                             scanningFolder = true
                             scope.launch {
-                                val count = runCatching {
+                                val prunedDisk = runCatching { downloadManager.pruneDeletedFromDisk() }.getOrDefault(0)
+                                val result = runCatching {
                                     sharedFolderSource.scanAndImport(repository, downloadManager.trackedLocalPaths())
-                                }.getOrDefault(0)
+                                }.getOrNull()
+                                val imported = result?.imported ?: 0
+                                val removed = (result?.removed ?: 0) + prunedDisk
                                 scanningFolder = false
                                 totalBytes = downloadManager.totalStorageBytes()
-                                MiniNotif.show(
-                                    context,
-                                    if (count > 0) "Imported $count new audiobook(s)" else "Folder is up to date",
-                                )
+                                val msg = when {
+                                    imported > 0 && removed > 0 -> "Imported $imported, removed $removed deleted"
+                                    imported > 0 -> "Imported $imported new audiobook(s)"
+                                    removed > 0 -> "Removed $removed deleted audiobook(s)"
+                                    else -> "Folder is up to date"
+                                }
+                                MiniNotif.show(context, msg)
                             }
                         },
                         shape = CircleShape,

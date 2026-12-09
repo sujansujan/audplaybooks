@@ -4,6 +4,7 @@ import com.example.myapplication.utils.runSuspendCatching
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.util.UnstableApi
+import com.example.myapplication.audiobooks.data.AudiobookDeleter
 import com.example.myapplication.audiobooks.data.AudiobookRepository
 import com.example.myapplication.audiobooks.data.BooksCatalog
 import com.example.myapplication.audiobooks.data.CachedBook
@@ -34,6 +35,7 @@ class BooksHomeViewModel(
     private val adder: com.example.myapplication.audiobooks.data.BookSearchAdder,
     private val sharedFolderSource: SharedFolderSource? = null,
     private val downloadManager: AudiobookDownloadManager? = null,
+    private val deleter: AudiobookDeleter? = null,
 ) : ViewModel() {
 
     private val _scanningShared = MutableStateFlow(false)
@@ -45,17 +47,26 @@ class BooksHomeViewModel(
     }
 
     fun scanSharedFolder() {
-        val scanner = sharedFolderSource ?: return
         if (_scanningShared.value) return
         _scanningShared.value = true
         viewModelScope.launch {
             try {
                 runSuspendCatching {
+                    downloadManager?.pruneDeletedFromDisk()
                     val managed = downloadManager?.trackedLocalPaths().orEmpty()
-                    scanner.scanAndImport(repository, managed)
+                    sharedFolderSource?.scanAndImport(repository, managed)
                 }
             } finally {
                 _scanningShared.value = false
+            }
+        }
+    }
+
+    fun deleteBook(book: LibraryBook, deleteFiles: Boolean = true) {
+        viewModelScope.launch {
+            runSuspendCatching {
+                deleter?.deleteBook(book.workId, deleteLocalFiles = deleteFiles)
+                    ?: repository.deleteWork(book.workId)
             }
         }
     }

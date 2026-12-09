@@ -78,6 +78,31 @@ class AudiobookRepositoryTest {
         assertTrue(repository.continueListening().first().any { it.title == "Моя книга" })
     }
 
+    @Test
+    fun `deleteWork removes work, variants, progress, bookmarks, and library entry`() = runBlocking {
+        val db = AudiobookDatabase(driver)
+        val markers = AudiobookMarkerStore(db)
+        val opened = repository.saveOpened(FakeSource, details("book-to-delete", listOf("Test Author"), "Narrator", title = "Delete Me"))
+        repository.setInLibrary(opened.workId, true)
+        repository.saveProgress(progress(opened, globalMs = 12_000, finished = false))
+        markers.add(opened.narrationId.value, globalMs = 12_000, chapterIndex = 0, chapterOffsetMs = 12_000)
+
+        assertEquals(listOf(opened.variantId to opened.workId), repository.variantsOfSource("fake"))
+        assertEquals(listOf(opened.variantId), repository.variantIdsOfWork(opened.workId))
+        assertTrue(repository.library().first().any { it.workId == opened.workId })
+        assertTrue(repository.continueListening().first().any { it.workId == opened.workId })
+        assertTrue(markers.markers(opened.narrationId.value).first().isNotEmpty())
+
+        repository.deleteWork(opened.workId)
+
+        assertTrue(repository.variantsOfSource("fake").isEmpty())
+        assertTrue(repository.variantIdsOfWork(opened.workId).isEmpty())
+        assertTrue(repository.library().first().none { it.workId == opened.workId })
+        assertTrue(repository.continueListening().first().none { it.workId == opened.workId })
+        assertTrue(markers.markers(opened.narrationId.value).first().isEmpty())
+        assertEquals(null, repository.localBook(opened.variantId))
+    }
+
     private fun details(key: String, authors: List<String>, narrator: String, title: String = "Солярис") =
         SourceBookDetails(
             book = SourceBook(SourceBookRef(FakeSource.id, key), title, authors, listOf(narrator), null, 3600),

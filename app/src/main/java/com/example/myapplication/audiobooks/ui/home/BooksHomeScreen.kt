@@ -32,10 +32,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.CreateNewFolder
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -46,7 +48,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -67,6 +71,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
 import coil3.compose.AsyncImage
@@ -132,6 +139,47 @@ fun BooksHomeScreen(
     var sort by remember { mutableStateOf(LibrarySort.RECENT) }
     var groupBySeries by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    var pendingDeleteBook by remember { mutableStateOf<LibraryBook?>(null) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                vm.scanSharedFolder()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    pendingDeleteBook?.let { target ->
+        val deletesDisk = !target.local
+        AlertDialog(
+            onDismissRequest = { pendingDeleteBook = null },
+            title = { Text("Delete audiobook?") },
+            text = {
+                Text(
+                    if (deletesDisk) {
+                        "Remove \"${target.title}\" from your library and delete its audio files from storage?"
+                    } else {
+                        "Remove \"${target.title}\" from your AudPlayBooks library?"
+                    },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        vm.deleteBook(target, deleteFiles = deletesDisk)
+                        MiniNotif.show(context, "Deleted \"${target.title}\"")
+                        pendingDeleteBook = null
+                    },
+                ) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteBook = null }) { Text("Cancel") }
+            },
+        )
+    }
 
     val folderPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree(),
@@ -433,6 +481,7 @@ fun BooksHomeScreen(
                             isDark = isDark,
                             onClick = { openDetails(book) },
                             onPlay = { vm.playLibrary(book) },
+                            onDelete = { pendingDeleteBook = book },
                         )
                     }
                 }
@@ -449,6 +498,7 @@ fun BooksHomeScreen(
                         isDark = isDark,
                         onClick = { openDetails(book) },
                         onPlay = { vm.playLibrary(book) },
+                        onDelete = { pendingDeleteBook = book },
                     )
                 }
             }
@@ -603,6 +653,7 @@ private fun LibraryBookCard(
     isDark: Boolean,
     onClick: () -> Unit,
     onPlay: () -> Unit,
+    onDelete: () -> Unit,
 ) {
     val ink = MaterialTheme.colorScheme.onBackground
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -699,7 +750,19 @@ private fun LibraryBookCard(
                 }
             }
         }
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(4.dp))
+        IconButton(
+            onClick = onDelete,
+            modifier = Modifier.size(44.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.DeleteOutline,
+                contentDescription = "Delete ${book.title}",
+                tint = muted,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        Spacer(Modifier.width(4.dp))
         Box(
             modifier = Modifier
                 .size(48.dp)

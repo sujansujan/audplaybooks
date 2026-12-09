@@ -28,6 +28,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.draggable
@@ -40,6 +41,9 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -56,8 +60,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.coerceAtMost
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -119,23 +126,32 @@ import com.example.myapplication.audiobooks.domain.timeline.BookTimeline
 import com.example.myapplication.audiobooks.playback.AudiobookLauncher
 import com.example.myapplication.audiobooks.playback.AudiobookPlaybackService
 import com.example.myapplication.audiobooks.playback.AudiobookSessionCommands
+import com.example.myapplication.audiobooks.playback.SilenceLevel
 import com.example.myapplication.audiobooks.data.AudiobookRepository.Companion.normalize
 import com.example.myapplication.network.AppLanguage
 import com.example.myapplication.ui.shared.theme.AlucardBackground
+import com.example.myapplication.ui.shared.theme.AlucardBackgroundDeep
+import com.example.myapplication.ui.shared.theme.AlucardBorder
+import com.example.myapplication.ui.shared.theme.AlucardComment
 import com.example.myapplication.ui.shared.theme.AlucardForeground
+import com.example.myapplication.ui.shared.theme.AlucardPink
+import com.example.myapplication.ui.shared.theme.AlucardPurple
 import com.example.myapplication.ui.shared.theme.AlucardSurface
+import com.example.myapplication.ui.shared.theme.AlucardSurfaceVariant
 import com.example.myapplication.ui.shared.theme.DraculaBackgroundDeep
+import com.example.myapplication.ui.shared.theme.DraculaCurrentLine
 import com.example.myapplication.ui.shared.theme.DraculaForeground
+import com.example.myapplication.ui.shared.theme.DraculaOutlineBright
 import com.example.myapplication.ui.shared.theme.DraculaPink
 import com.example.myapplication.ui.shared.theme.DraculaPurple
 import com.example.myapplication.ui.shared.theme.DraculaSurface
+import com.example.myapplication.ui.shared.theme.DraculaTextSecondary
 import com.example.myapplication.ui.shared.theme.MotionTokens
 import com.example.myapplication.ui.shared.theme.SnProFamily
+import com.example.myapplication.ui.shared.theme.appSuccess
+import com.example.myapplication.ui.shared.theme.appTertiary
 import com.example.myapplication.utils.Haptic
 import com.example.myapplication.utils.performHaptic
-import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import com.phnem.vetro.BuildConfig
 import com.phnem.vetro.R
 import java.util.concurrent.TimeUnit
@@ -388,7 +404,8 @@ fun AudiobookPlayerHost(language: AppLanguage = AppLanguage.EN, modifier: Modifi
             return Rect(lerp(m.x, 0f, p), lerp(m.y, 0f, p), lerp(m.x + miniW, widthPx, p), lerp(m.y + miniH, heightPx, p))
         }
 
-        val backdrop = rememberLayerBackdrop()
+        val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+        val canvasBg = if (isDark) DraculaBackgroundDeep else AlucardBackgroundDeep
         Box(
             Modifier
                 .fillMaxSize()
@@ -399,8 +416,17 @@ fun AudiobookPlayerHost(language: AppLanguage = AppLanguage.EN, modifier: Modifi
                     shadowElevation = lerp(18.dp.toPx(), 0f, p)
                 },
         ) {
-            // Обложка и затемнение записываются в бэкдроп: стеклянные кнопки обеих форм преломляют их.
-            Box(Modifier.fillMaxSize().layerBackdrop(backdrop)) {
+            // Poweramp atmospheric backdrop: deep theme canvas + soft cover aura + smooth vignette.
+            Box(Modifier.fillMaxSize()) {
+                val reveal = fullBackdropReveal(expansion.value)
+                Box(
+                    Modifier
+                        .fillMaxSize()
+                        .drawBehind {
+                            val r = windowRect(expansion.value.coerceIn(0f, 1f))
+                            drawRect(canvasBg, topLeft = r.topLeft, size = r.size, alpha = reveal)
+                        },
+                )
                 BookArt(
                     uri = shownBook.artworkUri,
                     modifier = Modifier
@@ -408,7 +434,7 @@ fun AudiobookPlayerHost(language: AppLanguage = AppLanguage.EN, modifier: Modifi
                         .graphicsLayer {
                             val r = windowRect(expansion.value.coerceIn(0f, 1f))
                             val s = maxOf(r.width / size.width, r.height / size.height)
-                            alpha = fullBackdropReveal(expansion.value)
+                            alpha = reveal * (if (isDark) 0.24f else 0.10f)
                             transformOrigin = TransformOrigin.Center
                             scaleX = s
                             scaleY = s
@@ -416,7 +442,6 @@ fun AudiobookPlayerHost(language: AppLanguage = AppLanguage.EN, modifier: Modifi
                             translationY = r.center.y - size.height / 2f
                         },
                 )
-                // Затемнение в координатах окна: сверху под кнопки, низ под текст и контролы.
                 Box(
                     Modifier
                         .fillMaxSize()
@@ -424,17 +449,16 @@ fun AudiobookPlayerHost(language: AppLanguage = AppLanguage.EN, modifier: Modifi
                             val r = windowRect(expansion.value.coerceIn(0f, 1f))
                             drawRect(
                                 brush = Brush.verticalGradient(
-                                    0f to Color.Black.copy(alpha = 0.36f),
-                                    0.28f to Color.Transparent,
-                                    0.52f to Color.Transparent,
-                                    0.74f to Color.Black.copy(alpha = 0.72f),
-                                    1f to Color.Black.copy(alpha = 0.92f),
+                                    0f to canvasBg.copy(alpha = 0.45f),
+                                    0.35f to canvasBg.copy(alpha = 0.72f),
+                                    0.65f to canvasBg.copy(alpha = 0.88f),
+                                    1f to canvasBg.copy(alpha = 0.97f),
                                     startY = r.top,
                                     endY = r.bottom,
                                 ),
                                 topLeft = r.topLeft,
                                 size = r.size,
-                                alpha = fullBackdropReveal(expansion.value),
+                                alpha = reveal,
                             )
                         },
                 )
@@ -487,13 +511,12 @@ fun AudiobookPlayerHost(language: AppLanguage = AppLanguage.EN, modifier: Modifi
                     book = shownBook,
                     state = state,
                     strings = strings,
-                    backdrop = backdrop,
                     favorite = favorite,
                     interactive = isFull,
+                    isDark = isDark,
                     onCollapse = { collapse() },
                     onFavorite = ::toggleFavorite,
                     markers = markers,
-                    foundChapters = 0,
                     onAddMarker = {
                         val id = book.narrationId?.value
                         val at = state.globalMs()
@@ -744,32 +767,30 @@ private fun MiniPlayerContent(
     }
 }
 
-// ---------- Полный плеер ----------
+// ---------- Poweramp Full Player ----------
 
 @Composable
 private fun FullPlayerContent(
     book: PlayingBook,
     state: AudiobookPlayerState,
     strings: PlayerStrings,
-    backdrop: Backdrop,
     favorite: Boolean,
     interactive: Boolean,
+    isDark: Boolean,
     onCollapse: () -> Unit,
     onFavorite: () -> Unit,
     onSheet: (PlayerSheet) -> Unit,
     markers: List<com.example.myapplication.audiobooks.data.AudiobookMarker> = emptyList(),
-    /** Найдено глав, ждущих согласия: плашка сверху ведёт в «Главы». */
-    foundChapters: Int = 0,
     onAddMarker: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val view = LocalView.current
     val pos = chapterPosition(book, state.timeline, state.trackPositionMs.longValue)
     val nowGlobal = state.globalMs()
-    // Маркер «здесь» — активное состояние кнопки (оранжевая), см. правило «активное — оранжевое».
     val markedHere = nowGlobal != null && markers.any {
         kotlin.math.abs(it.globalMs - nowGlobal) < com.example.myapplication.audiobooks.data.AudiobookMarkerStore.MERGE_WINDOW_MS
     }
-    // Точки маркеров на шкале текущей главы.
     val markerFractions = run {
         val chapter = pos.chapter
         val duration = pos.durationMs?.takeIf { it > 0 }
@@ -779,7 +800,6 @@ private fun FullPlayerContent(
             f.takeIf { it in 0f..1f }
         }
     }
-    // «Вернуться» живёт несколько секунд после дальнего прыжка.
     val undoFrom = state.undoSeekFromMs
     LaunchedEffect(undoFrom) {
         if (undoFrom != null) {
@@ -787,184 +807,591 @@ private fun FullPlayerContent(
             state.dismissUndoSeek()
         }
     }
+
+    val ink = if (isDark) DraculaForeground else AlucardForeground
+    val muted = if (isDark) DraculaTextSecondary else AlucardComment
+    val surface = if (isDark) DraculaSurface else AlucardSurface
+    val chipBg = if (isDark) DraculaCurrentLine else AlucardSurfaceVariant
+    val outline = if (isDark) DraculaOutlineBright else AlucardBorder
+    val accent = if (isDark) DraculaPurple else AlucardPurple
+    val onAccent = if (isDark) DraculaBackgroundDeep else AlucardSurface
+    val favColor = if (isDark) DraculaPink else AlucardPink
+    val boostColor = appSuccess(isDark)
+    val silenceColor = appTertiary(isDark)
+
+    val prefs = remember(context) {
+        context.getSharedPreferences("audiobook_player_options", android.content.Context.MODE_PRIVATE)
+    }
+    var smartRewind by remember { mutableStateOf(prefs.getBoolean("smart_rewind", true)) }
+
+    fun skipChapter(delta: Int) {
+        performHaptic(view, Haptic.Light)
+        val chapters = state.timeline?.chapters.orEmpty()
+        if (chapters.isNotEmpty()) {
+            val targetIdx = if (delta < 0 && pos.positionMs > 4_000L) {
+                pos.index
+            } else {
+                (pos.index + delta).coerceIn(0, chapters.lastIndex)
+            }
+            if (targetIdx != pos.index || delta < 0) {
+                state.seekToGlobal(chapters[targetIdx].startMs)
+                return
+            }
+        }
+        if (delta < 0) state.controller?.seekToPreviousMediaItem()
+        else state.controller?.seekToNextMediaItem()
+    }
+
     var seeking by remember(book.mediaId, pos.index) { mutableFloatStateOf(-1f) }
     val fraction = if (seeking >= 0f) seeking else pos.durationMs?.takeIf { it > 0 }?.let { pos.positionMs.toFloat() / it } ?: 0f
-    Box(modifier) {
-        // Верх: кнопки под статус-баром, не на нём.
+
+    Column(
+        modifier
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 18.dp, vertical = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        // 1. Poweramp Top Header Bar
         Row(
-            Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            GlassCircleButton(backdrop, R.drawable.ph_caret_down, strings.collapse, 52.dp, 22.dp, enabled = interactive, onClick = onCollapse)
-            Spacer(Modifier.weight(1f))
-            if (foundChapters >= 2) {
+            PowerampCircleAction(
+                bg = chipBg,
+                border = outline,
+                description = strings.collapse,
+                size = 44.dp,
+                enabled = interactive,
+                onClick = onCollapse,
+            ) {
+                PhIcon(R.drawable.ph_caret_down, 20.dp, ink)
+            }
+            Box(
+                Modifier
+                    .weight(1f)
+                    .defaultMinSize(minHeight = 40.dp)
+                    .clip(CircleShape)
+                    .background(chipBg.copy(alpha = 0.85f))
+                    .border(1.dp, outline.copy(alpha = 0.55f), CircleShape)
+                    .clickable(enabled = interactive) { onSheet(PlayerSheet.CHAPTERS) }
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center,
+            ) {
                 Text(
-                    strings.recoveryPill(foundChapters),
-                    color = Color.White,
+                    text = "CH ${pos.index + 1}/${pos.count.coerceAtLeast(1)} · ${formatSpeed(book.speed)}",
+                    color = ink,
                     fontFamily = SnProFamily,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 13.sp,
                     maxLines = 1,
-                    modifier = Modifier
-                        .align(Alignment.CenterVertically)
-                        .clip(CircleShape)
-                        .background(DraculaPurple)
-                        .clickable(enabled = interactive) { onSheet(PlayerSheet.CHAPTERS) }
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.weight(1f))
             }
-            GlassCircleButton(backdrop, R.drawable.ph_dots_three_vertical, strings.more, 52.dp, 22.dp, enabled = interactive) {
-                onSheet(PlayerSheet.MORE)
-            }
-        }
-        Column(
-            Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 24.dp)
-                .padding(bottom = 18.dp),
-        ) {
-            // Название и автор; сердце — справа, на уровне названия (референс).
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(book.title, color = Color.White, fontFamily = SnProFamily, fontWeight = FontWeight.Bold,
-                        fontSize = 30.sp, lineHeight = 34.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    Spacer(Modifier.height(4.dp))
-                    Text(book.author.ifBlank { book.narrator }, color = Color.White.copy(alpha = 0.66f),
-                        fontFamily = SnProFamily, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Spacer(Modifier.width(12.dp))
-                // Маркер — прямо над сердцем. Оба белые, оранжевые только в активном состоянии.
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    GlassCircleButton(
-                        backdrop, if (markedHere) R.drawable.ph_bookmark_simple_fill else R.drawable.ph_bookmark_simple,
-                        strings.addMarker, 52.dp, 22.dp, tint = if (markedHere) DraculaPurple else Color.White,
-                        enabled = interactive, onClick = onAddMarker,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    GlassCircleButton(
-                        backdrop, if (favorite) R.drawable.ph_heart_fill else R.drawable.ph_heart, strings.favorite,
-                        52.dp, 24.dp, tint = if (favorite) DraculaPink else Color.White, enabled = interactive, onClick = onFavorite,
-                    )
-                }
-            }
-            Spacer(Modifier.height(22.dp))
-            SeekBar(
-                fraction = fraction,
-                markers = markerFractions,
+            PowerampCircleAction(
+                bg = if (markedHere) accent.copy(alpha = 0.22f) else chipBg,
+                border = if (markedHere) accent else outline,
+                description = strings.addMarker,
+                size = 44.dp,
                 enabled = interactive,
-                onSeek = { seeking = it },
-                onSeekFinished = {
-                    val chapter = pos.chapter
-                    val duration = pos.durationMs
-                    if (chapter != null && duration != null && seeking >= 0f) {
-                        state.seekToGlobal(chapter.startMs + (duration * seeking).toLong())
+                onClick = onAddMarker,
+            ) {
+                PhIcon(
+                    if (markedHere) R.drawable.ph_bookmark_simple_fill else R.drawable.ph_bookmark_simple,
+                    20.dp,
+                    if (markedHere) accent else ink,
+                )
+            }
+            PowerampCircleAction(
+                bg = if (favorite) favColor.copy(alpha = 0.2f) else chipBg,
+                border = if (favorite) favColor else outline,
+                description = strings.favorite,
+                size = 44.dp,
+                enabled = interactive,
+                onClick = onFavorite,
+            ) {
+                PhIcon(
+                    if (favorite) R.drawable.ph_heart_fill else R.drawable.ph_heart,
+                    20.dp,
+                    if (favorite) favColor else ink,
+                )
+            }
+        }
+
+        // 2. Hero Framed Artwork (swipe left/right to jump chapters, long-press for cover menu)
+        BoxWithConstraints(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(vertical = 10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            val artSide = minOf(maxWidth - 16.dp, maxHeight).coerceAtMost(290.dp).coerceAtLeast(140.dp)
+            var dragX by remember { mutableFloatStateOf(0f) }
+            Box(
+                modifier = Modifier
+                    .size(artSide)
+                    .shadow(16.dp, RoundedCornerShape(22.dp))
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(surface)
+                    .border(1.dp, outline.copy(alpha = 0.65f), RoundedCornerShape(22.dp))
+                    .pointerInput(book.mediaId, pos.index, interactive) {
+                        if (!interactive) return@pointerInput
+                        detectHorizontalDragGestures(
+                            onDragStart = { dragX = 0f },
+                            onHorizontalDrag = { change, amount ->
+                                change.consume()
+                                dragX += amount
+                            },
+                            onDragEnd = {
+                                if (dragX < -90f) skipChapter(+1)
+                                else if (dragX > 90f) skipChapter(-1)
+                                dragX = 0f
+                            },
+                            onDragCancel = { dragX = 0f },
+                        )
                     }
-                    seeking = -1f
-                },
+                    .pointerInput(interactive) {
+                        if (!interactive) return@pointerInput
+                        detectTapGestures(onLongPress = { onSheet(PlayerSheet.MORE) })
+                    },
+            ) {
+                BookArt(book.artworkUri, Modifier.fillMaxSize())
+            }
+        }
+
+        // 3. Track / Chapter / Book Metadata
+        val chapterTitle = pos.chapter?.title?.takeIf { it.isNotBlank() } ?: "Chapter ${pos.index + 1}"
+        val peopleLine = listOf(book.author, book.narrator)
+            .filter { it.isNotBlank() }
+            .distinct()
+            .joinToString(" · ")
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = book.title,
+                color = ink,
+                fontFamily = SnProFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 20.sp,
+                lineHeight = 24.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
             )
-            Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth()) {
-                val shown = if (seeking >= 0f) pos.durationMs?.let { (it * seeking).toLong() } ?: pos.positionMs else pos.positionMs
-                Text(formatClock(shown), color = Color.White.copy(alpha = 0.72f), fontFamily = SnProFamily, fontSize = 13.sp)
-                Spacer(Modifier.weight(1f))
-                if (undoFrom != null && interactive) {
-                    // Отмена случайной перемотки: туда, где был до прыжка.
-                    Text(
-                        "↺ " + strings.undoSeek,
-                        color = Color.White,
-                        fontFamily = SnProFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 13.sp,
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.16f))
-                            .clickable { state.undoSeek() }
-                            .padding(horizontal = 12.dp, vertical = 3.dp),
-                    )
-                    Spacer(Modifier.weight(1f))
-                }
-                Text(pos.durationMs?.let(::formatClock) ?: "", color = Color.White.copy(alpha = 0.72f), fontFamily = SnProFamily, fontSize = 13.sp)
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = chapterTitle,
+                color = accent,
+                fontFamily = SnProFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 14.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
+            if (peopleLine.isNotBlank()) {
+                Text(
+                    text = peopleLine,
+                    color = muted,
+                    fontFamily = SnProFamily,
+                    fontSize = 13.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center,
+                )
             }
-            Spacer(Modifier.height(20.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                SkipButton(backdrop, R.drawable.ph_arrow_counter_clockwise, "15", strings.back15, interactive) { state.seekBack() }
-                GlassCircleButton(
-                    backdrop, if (book.isPlaying) R.drawable.ph_pause_fill else R.drawable.ph_play_fill,
-                    if (book.isPlaying) strings.pause else strings.play, 100.dp, 42.dp, tint = DraculaPurple, enabled = interactive,
-                ) { state.playPause() }
-                SkipButton(backdrop, R.drawable.ph_arrow_clockwise, "30", strings.forward30, interactive) { state.seekForward() }
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // 4. Poweramp Waveform Bar Seekbar + Time Row
+        PowerampWaveformSeekBar(
+            seedKey = "${book.mediaId}:${pos.index}",
+            fraction = fraction,
+            markers = markerFractions,
+            enabled = interactive,
+            activeColor = accent,
+            inactiveColor = muted.copy(alpha = 0.28f),
+            markerColor = favColor,
+            onSeek = { seeking = it },
+            onSeekFinished = {
+                val chapter = pos.chapter
+                val duration = pos.durationMs
+                if (chapter != null && duration != null && seeking >= 0f) {
+                    state.seekToGlobal(chapter.startMs + (duration * seeking).toLong())
+                }
+                seeking = -1f
+            },
+        )
+        Spacer(Modifier.height(4.dp))
+        Row(
+            Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val shown = if (seeking >= 0f) pos.durationMs?.let { (it * seeking).toLong() } ?: pos.positionMs else pos.positionMs
+            Text(formatClock(shown), color = muted, fontFamily = SnProFamily, fontWeight = FontWeight.Medium, fontSize = 12.sp)
+            Spacer(Modifier.weight(1f))
+            if (undoFrom != null && interactive) {
+                Text(
+                    text = "↺ ${strings.undoSeek}",
+                    color = onAccent,
+                    fontFamily = SnProFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 12.sp,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(accent)
+                        .clickable { state.undoSeek() }
+                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                )
+            } else {
+                val overallTotal = state.timeline?.totalMs?.takeIf { it > 0L }
+                val overallLabel = if (overallTotal != null && nowGlobal != null) {
+                    val pct = ((nowGlobal.toFloat() / overallTotal) * 100).toInt().coerceIn(0, 100)
+                    "Book $pct% · ${formatClock((overallTotal - nowGlobal).coerceAtLeast(0L))} left"
+                } else ""
+                Text(overallLabel, color = muted, fontFamily = SnProFamily, fontSize = 11.sp)
             }
-            Spacer(Modifier.height(24.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                PlayerTile(backdrop, strings.speed, interactive, Modifier.weight(1f), onClick = { onSheet(PlayerSheet.SPEED) }) {
-                    Text(formatSpeed(book.speed), color = if (kotlin.math.abs(book.speed - 1f) > 0.01f) DraculaPurple else Color.White,
-                        fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold, fontSize = 19.sp)
+            Spacer(Modifier.weight(1f))
+            val remainStr = pos.durationMs?.let { dur -> "-${formatClock((dur - shown).coerceAtLeast(0L))}" }.orEmpty()
+            Text(remainStr, color = muted, fontFamily = SnProFamily, fontWeight = FontWeight.Medium, fontSize = 12.sp)
+        }
+
+        Spacer(Modifier.height(10.dp))
+
+        // 5. 5-Button Poweramp Transport Deck
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PowerampCircleAction(
+                bg = chipBg,
+                border = outline,
+                description = "Previous chapter",
+                size = 48.dp,
+                enabled = interactive,
+                onClick = { skipChapter(-1) },
+            ) {
+                PhIcon(R.drawable.ph_rewind_fill, 20.dp, ink)
+            }
+            PowerampSkipButton(
+                bg = chipBg,
+                border = outline,
+                ink = ink,
+                icon = R.drawable.ph_arrow_counter_clockwise,
+                seconds = "15",
+                description = strings.back15,
+                enabled = interactive,
+                onClick = { state.seekBack() },
+            )
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .shadow(10.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(accent)
+                    .clickable(enabled = interactive) { state.playPause() }
+                    .semantics { contentDescription = if (book.isPlaying) strings.pause else strings.play },
+                contentAlignment = Alignment.Center,
+            ) {
+                PhIcon(if (book.isPlaying) R.drawable.ph_pause_fill else R.drawable.ph_play_fill, 32.dp, onAccent)
+            }
+            PowerampSkipButton(
+                bg = chipBg,
+                border = outline,
+                ink = ink,
+                icon = R.drawable.ph_arrow_clockwise,
+                seconds = "30",
+                description = strings.forward30,
+                enabled = interactive,
+                onClick = { state.seekForward() },
+            )
+            PowerampCircleAction(
+                bg = chipBg,
+                border = outline,
+                description = "Next chapter",
+                size = 48.dp,
+                enabled = interactive,
+                onClick = { skipChapter(+1) },
+            ) {
+                PhIcon(R.drawable.ph_fast_forward_fill, 20.dp, ink)
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        // 6. Direct 2x4 Pro Control Deck (All main features right on-screen — no submenu!)
+        val deckBorder = outline.copy(alpha = 0.55f)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(surface.copy(alpha = 0.94f))
+                .border(1.dp, deckBorder, RoundedCornerShape(18.dp))
+                .padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                val speedActive = kotlin.math.abs(book.speed - 1f) > 0.01f
+                PowerampDeckTile(
+                    label = "Speed",
+                    value = formatSpeed(book.speed),
+                    active = speedActive,
+                    activeColor = accent,
+                    ink = ink,
+                    muted = muted,
+                    idleBg = chipBg,
+                    enabled = interactive,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onSheet(PlayerSheet.SPEED) },
+                )
+                PowerampDeckTile(
+                    label = "Chapters",
+                    value = "${pos.count.coerceAtLeast(1)} ch",
+                    active = false,
+                    activeColor = accent,
+                    ink = ink,
+                    muted = muted,
+                    idleBg = chipBg,
+                    enabled = interactive,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onSheet(PlayerSheet.CHAPTERS) },
+                )
+                val timerActive = state.sleepRemainingMs >= 0
+                PowerampDeckTile(
+                    label = "Timer",
+                    value = if (timerActive) formatClock(state.sleepRemainingMs) else "Off",
+                    active = timerActive,
+                    activeColor = accent,
+                    ink = ink,
+                    muted = muted,
+                    idleBg = chipBg,
+                    enabled = interactive,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onSheet(PlayerSheet.TIMER) },
+                )
+                PowerampDeckTile(
+                    label = "Marks",
+                    value = "${markers.size}",
+                    active = markers.isNotEmpty(),
+                    activeColor = accent,
+                    ink = ink,
+                    muted = muted,
+                    idleBg = chipBg,
+                    enabled = interactive,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onSheet(PlayerSheet.MARKERS) },
+                )
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                PowerampDeckTile(
+                    label = "Boost",
+                    value = if (state.voiceBoost) "ON" else "OFF",
+                    active = state.voiceBoost,
+                    activeColor = boostColor,
+                    ink = ink,
+                    muted = muted,
+                    idleBg = chipBg,
+                    enabled = interactive,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        val next = !state.voiceBoost
+                        state.voiceBoost = next
+                        performHaptic(view, Haptic.Light)
+                        state.controller?.sendCustomCommand(
+                            AudiobookSessionCommands.setVoiceBoost,
+                            android.os.Bundle().apply { putBoolean(AudiobookSessionCommands.VOICE_BOOST, next) },
+                        )
+                    },
+                )
+                val silenceLevel = SilenceLevel.fromOrdinal(state.skipSilenceLevel)
+                val silenceLabel = when (silenceLevel) {
+                    SilenceLevel.OFF -> "Off"
+                    SilenceLevel.LIGHT -> "Light"
+                    SilenceLevel.NORMAL -> "Normal"
+                    SilenceLevel.AGGRESSIVE -> "Strong"
                 }
-                PlayerTile(backdrop, if (pos.count > 1) strings.chapterShort(pos.index + 1, pos.count) else strings.chapters,
-                    interactive, Modifier.weight(1f), onClick = { onSheet(PlayerSheet.CHAPTERS) }) {
-                    PhIcon(R.drawable.ph_list_dashes, 24.dp)
-                }
-                val timerOn = state.sleepRemainingMs >= 0
-                PlayerTile(backdrop, if (timerOn) formatClock(state.sleepRemainingMs) else strings.timer, interactive,
-                    Modifier.weight(1f), onClick = { onSheet(PlayerSheet.TIMER) }) {
-                    PhIcon(R.drawable.ph_timer, 24.dp, if (timerOn) DraculaPurple else Color.White)
-                }
-                PlayerTile(backdrop, strings.narration, interactive, Modifier.weight(1f), onClick = { onSheet(PlayerSheet.NARRATION) }) {
-                    PhIcon(R.drawable.ph_waveform, 24.dp)
-                }
+                PowerampDeckTile(
+                    label = "Silence",
+                    value = silenceLabel,
+                    active = silenceLevel != SilenceLevel.OFF,
+                    activeColor = silenceColor,
+                    ink = ink,
+                    muted = muted,
+                    idleBg = chipBg,
+                    enabled = interactive,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        val nextOrdinal = (state.skipSilenceLevel + 1) % SilenceLevel.entries.size
+                        state.skipSilenceLevel = nextOrdinal
+                        performHaptic(view, Haptic.Light)
+                        state.controller?.sendCustomCommand(
+                            AudiobookSessionCommands.setSkipSilence,
+                            android.os.Bundle().apply { putInt(AudiobookSessionCommands.SKIP_SILENCE_LEVEL, nextOrdinal) },
+                        )
+                    },
+                )
+                PowerampDeckTile(
+                    label = "Smart Rew",
+                    value = if (smartRewind) "ON" else "OFF",
+                    active = smartRewind,
+                    activeColor = accent,
+                    ink = ink,
+                    muted = muted,
+                    idleBg = chipBg,
+                    enabled = interactive,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        smartRewind = !smartRewind
+                        performHaptic(view, Haptic.Light)
+                        prefs.edit().putBoolean("smart_rewind", smartRewind).apply()
+                    },
+                )
+                PowerampDeckTile(
+                    label = "Voice",
+                    value = book.narrator.ifBlank { "Sources" },
+                    active = false,
+                    activeColor = accent,
+                    ink = ink,
+                    muted = muted,
+                    idleBg = chipBg,
+                    enabled = interactive,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onSheet(PlayerSheet.NARRATION) },
+                )
             }
         }
     }
 }
 
 @Composable
-private fun SkipButton(backdrop: Backdrop, icon: Int, seconds: String, description: String, enabled: Boolean, onClick: () -> Unit) {
-    GlassSurface(backdrop, CircleShape, Modifier.size(76.dp), description = description, enabled = enabled, onClick = onClick) {
+private fun PowerampCircleAction(
+    bg: Color,
+    border: Color,
+    description: String,
+    size: Dp,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(bg.copy(alpha = 0.88f))
+            .border(1.dp, border.copy(alpha = 0.55f), CircleShape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun PowerampSkipButton(
+    bg: Color,
+    border: Color,
+    ink: Color,
+    icon: Int,
+    seconds: String,
+    description: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    PowerampCircleAction(
+        bg = bg,
+        border = border,
+        description = description,
+        size = 54.dp,
+        enabled = enabled,
+        onClick = onClick,
+    ) {
         Box(contentAlignment = Alignment.Center) {
-            PhIcon(icon, 40.dp)
-            Text(seconds, color = Color.White, fontFamily = SnProFamily, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+            PhIcon(icon, 28.dp, ink)
+            Text(seconds, color = ink, fontFamily = SnProFamily, fontWeight = FontWeight.Bold, fontSize = 9.sp)
         }
     }
 }
 
 @Composable
-private fun PlayerTile(
-    backdrop: Backdrop,
+private fun PowerampDeckTile(
     label: String,
+    value: String,
+    active: Boolean,
+    activeColor: Color,
+    ink: Color,
+    muted: Color,
+    idleBg: Color,
     enabled: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
-    top: @Composable () -> Unit,
 ) {
-    GlassSurface(backdrop, RoundedCornerShape(24.dp), modifier.height(80.dp), description = label, enabled = enabled, onClick = onClick) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.height(28.dp), contentAlignment = Alignment.Center) { top() }
-            Spacer(Modifier.height(6.dp))
-            Text(label, color = Color.White.copy(alpha = 0.78f), fontFamily = SnProFamily, fontSize = 12.sp, maxLines = 1)
-        }
+    val bg = if (active) activeColor.copy(alpha = 0.18f) else idleBg.copy(alpha = 0.65f)
+    val border = if (active) activeColor.copy(alpha = 0.7f) else Color.Transparent
+    Column(
+        modifier = modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(bg)
+            .border(1.dp, border, RoundedCornerShape(12.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 6.dp, vertical = 6.dp)
+            .semantics { contentDescription = "$label: $value" },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Text(
+            text = label,
+            color = muted,
+            fontFamily = SnProFamily,
+            fontWeight = FontWeight.Medium,
+            fontSize = 10.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(1.dp))
+        Text(
+            text = value,
+            color = if (active) activeColor else ink,
+            fontFamily = SnProFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
-/** Шкала главы: трек 6 dp, оранжевая заливка и бегунок; тап и перетаскивание — перемотка. */
+/** Poweramp-style waveform bar seekbar supporting tap, horizontal scrub, and bookmark dots. */
 @Composable
-private fun SeekBar(
+private fun PowerampWaveformSeekBar(
+    seedKey: String,
     fraction: Float,
     enabled: Boolean,
+    activeColor: Color,
+    inactiveColor: Color,
+    markerColor: Color,
     onSeek: (Float) -> Unit,
     onSeekFinished: () -> Unit,
-    /** Маркеры на шкале главы (доли 0..1) — маленькие белые точки. */
     markers: List<Float> = emptyList(),
 ) {
+    val bars = remember(seedKey) {
+        val seed = seedKey.hashCode()
+        FloatArray(48) { idx ->
+            val h = ((seed * 31 + idx * 17) xor (idx * 2654435761L.toInt())) and 0x7FFFFFFF
+            0.28f + 0.72f * ((h % 100) / 100f)
+        }
+    }
     Box(
         Modifier
             .fillMaxWidth()
-            .height(24.dp)
+            .height(34.dp)
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
                 detectDragGestures(
@@ -979,17 +1406,38 @@ private fun SeekBar(
                 detectTapGestures { onSeek((it.x / size.width).coerceIn(0f, 1f)); onSeekFinished() }
             }
             .drawBehind {
-                val track = 6.dp.toPx()
-                val y = size.height / 2f
-                val r = CornerRadius(track / 2f)
-                drawRoundRect(Color.White.copy(alpha = 0.2f), Offset(0f, y - track / 2), Size(size.width, track), r)
-                val x = size.width * fraction.coerceIn(0f, 1f)
-                drawRoundRect(DraculaPurple, Offset(0f, y - track / 2), Size(x.coerceAtLeast(track), track), r)
-                val dot = 3.dp.toPx()
-                markers.forEach { m ->
-                    drawCircle(Color.White, radius = dot, center = Offset((size.width * m).coerceIn(dot, size.width - dot), y))
+                val count = bars.size
+                val slotW = size.width / count
+                val barW = (slotW * 0.56f).coerceIn(2.dp.toPx(), 4.dp.toPx())
+                val clamped = fraction.coerceIn(0f, 1f)
+                val activeX = size.width * clamped
+                val centerY = size.height / 2f
+                val maxBarH = size.height * 0.85f
+                val r = CornerRadius(barW / 2f)
+
+                for (i in 0 until count) {
+                    val xCenter = i * slotW + slotW / 2f
+                    val h = maxBarH * bars[i]
+                    val barColor = if (xCenter <= activeX) activeColor else inactiveColor
+                    drawRoundRect(
+                        color = barColor,
+                        topLeft = Offset(xCenter - barW / 2f, centerY - h / 2f),
+                        size = Size(barW, h),
+                        cornerRadius = r,
+                    )
                 }
-                drawCircle(DraculaPurple, radius = 9.dp.toPx(), center = Offset(x.coerceIn(9.dp.toPx(), size.width - 9.dp.toPx()), y))
+
+                val markerR = 3.dp.toPx()
+                markers.forEach { m ->
+                    val mx = (size.width * m.coerceIn(0f, 1f)).coerceIn(markerR, size.width - markerR)
+                    drawCircle(markerColor, radius = markerR, center = Offset(mx, size.height - markerR))
+                }
+
+                drawCircle(
+                    color = activeColor,
+                    radius = 5.dp.toPx(),
+                    center = Offset(activeX.coerceIn(5.dp.toPx(), size.width - 5.dp.toPx()), centerY),
+                )
             },
     )
 }

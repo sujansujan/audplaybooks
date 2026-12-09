@@ -9,6 +9,7 @@ import com.example.myapplication.audiobooks.domain.enrichment.BookWorkInfo
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.util.UnstableApi
+import com.example.myapplication.audiobooks.data.AudiobookDeleter
 import com.example.myapplication.audiobooks.data.AudiobookMarker
 import com.example.myapplication.audiobooks.data.AudiobookMarkerStore
 import com.example.myapplication.audiobooks.data.AudiobookRepository
@@ -73,6 +74,7 @@ class BookDetailsViewModel(
     private val downloadManager: AudiobookDownloadManager? = null,
     private val nocturnePrefs: NocturneBridgePrefs? = null,
     private val markerStore: AudiobookMarkerStore? = null,
+    private val deleter: AudiobookDeleter? = null,
     private val language: suspend () -> AppLanguage = { AppLanguage.EN },
 ) : ViewModel() {
 
@@ -288,6 +290,17 @@ class BookDetailsViewModel(
     fun deleteDownload() {
         val opened = _state.value.opened ?: return
         downloadManager?.deleteDownload(opened.variantId)
+    }
+
+    fun deleteBook(deleteFiles: Boolean = true, onDeleted: () -> Unit) {
+        val opened = _state.value.opened ?: return
+        viewModelScope.launch {
+            runSuspendCatching {
+                deleter?.deleteBook(opened.workId, deleteLocalFiles = deleteFiles)
+                    ?: repository.deleteWork(opened.workId)
+            }
+            onDeleted()
+        }
     }
 
     fun toggleFavorite() {

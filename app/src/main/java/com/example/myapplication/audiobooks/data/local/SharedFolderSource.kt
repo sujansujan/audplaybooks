@@ -37,6 +37,8 @@ class SharedFolderSource(
     context: Context,
     private val storageFolder: AudiobookStorageFolder,
 ) : AudiobookSource {
+    data class ScanResult(val imported: Int, val removed: Int)
+
     override val id = SourceId(SOURCE_ID)
     override val displayName = "Shared Folder"
     override val languages = setOf(BookLanguage.EN)
@@ -90,14 +92,49 @@ class SharedFolderSource(
         MediaManifest(variant, meta.tracks, meta.chapters, System.currentTimeMillis(), null)
     }
 
+    suspend fun deleteFolder(variantId: VariantId): Boolean = withContext(Dispatchers.IO) {
+        val key = variantId.value.removePrefix("$SOURCE_ID:")
+        if (key == variantId.value) return@withContext false
+        indexStore.ensureLoaded()
+        val path = indexStore[key]
+        indexStore.update { it - key }
+        val deleted = path?.let { p -> runCatching { File(p).deleteRecursively() }.getOrDefault(false) } ?: false
+        storageFolder.refreshState()
+        deleted
+    }
+
     suspend fun scanAndImport(
         repository: AudiobookRepository,
         managedFolderPaths: Set<String>,
-    ): Int = withContext(Dispatchers.IO) {
+    ): ScanResult = withContext(Dispatchers.IO) {
         storageFolder.refreshState()
-        val root = storageFolder.currentRoot()
-        if (!root.isDirectory) return@withContext 0
         indexStore.ensureLoaded()
+
+        var removed = 0
+        val existingEntries = repository.variantsOfSource(SOURCE_ID)
+        for ((variantId, workId) in existingEntries) {
+            val key = variantId.value.removePrefix("$SOURCE_ID:")
+            val path = indexStore[key]
+            val dir = path?.let(::File)
+            val missing = dir == null || !dir.isDirectory || collectAudioFiles(dir).isEmpty()
+            if (missing) {
+                indexStore.update { it - key }
+                repository.deleteWork(workId)
+                removed++
+            }
+        }
+        val staleKeys = indexStore.value.entries
+            .filter { (_, path) ->
+                val dir = File(path)
+                !dir.isDirectory || collectAudioFiles(dir).isEmpty()
+            }
+            .map { it.key }
+        if (staleKeys.isNotEmpty()) {
+            indexStore.update { it - staleKeys.toSet() }
+        }
+
+        val root = storageFolder.currentRoot()
+        if (!root.isDirectory) return@withContext ScanResult(imported = 0, removed = removed)
 
         val managedCanonical = managedFolderPaths.mapNotNull { runCatching { File(it).canonicalPath }.getOrNull() }.toSet()
         val candidateDirs = root.listFiles()?.filter { it.isDirectory }?.sortedWith(compareBy(NaturalAudioOrder) { it.name }).orEmpty()
@@ -131,7 +168,7 @@ class SharedFolderSource(
             repository.setInLibrary(opened.workId, true)
             imported++
         }
-        imported
+        ScanResult(imported = imported, removed = removed)
     }
 
     private fun collectAudioFiles(dir: File): List<File> =

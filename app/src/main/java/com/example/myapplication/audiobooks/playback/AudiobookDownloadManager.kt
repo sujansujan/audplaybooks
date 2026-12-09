@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -176,6 +177,64 @@ class AudiobookDownloadManager(
                 watchTorrent(vid, rec.hash, rec.title, rec.author, rec.coverUrl, rec.source, rec.key)
             }
         }
+        pruneDeletedFromDisk()
+    }
+
+    /** Reconciles stored HTTP & torrent downloads when their audio files were removed outside the app. */
+    suspend fun pruneDeletedFromDisk(): Int = withContext(Dispatchers.IO) {
+        httpStore.ensureLoaded()
+        torrentRecordStore.ensureLoaded()
+        var removed = 0
+
+        for ((vid, entry) in httpStore.value.toMap()) {
+            val status = _downloads.value[vid]?.status
+            if (jobs[vid]?.isActive == true || status == DownloadStatus.CONNECTING || status == DownloadStatus.DOWNLOADING) {
+                continue
+            }
+            val dir = File(entry.folderPath)
+            val hasAudio = dir.isDirectory && entry.tracks.values.any { path ->
+                File(path).let { f -> f.isFile && f.length() > 0L }
+            }
+            if (!hasAudio) {
+                jobs.remove(vid)?.cancel()
+                pinnedVariants.remove(vid)
+                playbackCursor.remove(vid)
+                windowWake.remove(vid)
+                cancelActiveHandlesForVariant(vid)
+                httpStore.update { it - vid }
+                _downloads.update { it - vid }
+                repository.localBook(VariantId(vid))?.opened?.workId?.let { repository.deleteWork(it) }
+                removed++
+            }
+        }
+
+        for ((vid, rec) in torrentRecordStore.value.toMap()) {
+            val status = _downloads.value[vid]?.status
+            if (jobs[vid]?.isActive == true || status == DownloadStatus.CONNECTING || status == DownloadStatus.DOWNLOADING) {
+                continue
+            }
+            val savePath = torrents.savePathOf(rec.hash) ?: _downloads.value[vid]?.localPath ?: continue
+            val dir = File(savePath)
+            val hasAudio = dir.isDirectory && dir.walkTopDown().any { f ->
+                f.isFile && !f.name.endsWith(".part", ignoreCase = true) && TorrentFiles.isAudio(f.name) && f.length() > 0L
+            }
+            if (!hasAudio) {
+                jobs.remove(vid)?.cancel()
+                pinnedVariants.remove(vid)
+                playbackCursor.remove(vid)
+                windowWake.remove(vid)
+                cancelActiveHandlesForVariant(vid)
+                torrentHashes.remove(vid)
+                torrents.deleteTorrent(rec.hash)
+                torrentRecordStore.update { it - vid }
+                _downloads.update { it - vid }
+                repository.localBook(VariantId(vid))?.opened?.workId?.let { repository.deleteWork(it) }
+                removed++
+            }
+        }
+
+        if (removed > 0) storageFolder.refreshState()
+        removed
     }
 
     fun localTrackFile(variantId: VariantId, trackIndex: Int): File? {
@@ -408,6 +467,10 @@ class AudiobookDownloadManager(
     }
 
     fun deleteDownload(variantId: VariantId) {
+        scope.launch { deleteDownloadBlocking(variantId) }
+    }
+
+    suspend fun deleteDownloadBlocking(variantId: VariantId) = withContext(Dispatchers.IO) {
         val key = variantId.value
         jobs.remove(key)?.cancel()
         pinnedVariants.remove(key)
@@ -415,14 +478,15 @@ class AudiobookDownloadManager(
         windowWake.remove(key)
         cancelActiveHandlesForVariant(key)
         torrentHashes.remove(key)?.let { torrents.deleteTorrent(it) }
-        scope.launch {
-            httpStore[key]?.folderPath?.let { path ->
-                runCatching { File(path).deleteRecursively() }
-            }
-            httpStore.update { it - key }
-            torrentRecordStore.update { it - key }
+        httpStore.ensureLoaded()
+        torrentRecordStore.ensureLoaded()
+        httpStore[key]?.folderPath?.let { path ->
+            runCatching { File(path).deleteRecursively() }
         }
+        httpStore.update { it - key }
+        torrentRecordStore.update { it - key }
         _downloads.update { it - key }
+        storageFolder.refreshState()
     }
 
     suspend fun clearAll() {

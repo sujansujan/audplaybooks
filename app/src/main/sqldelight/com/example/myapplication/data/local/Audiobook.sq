@@ -255,5 +255,46 @@ WHERE in_library = 1 OR is_favorite = 1 OR work_id IN (SELECT work_id FROM audio
 allProgress:
 SELECT * FROM audiobook_progress;
 
+variantsBySource:
+SELECT v.variant_id, n.work_id
+FROM audiobook_variant v
+JOIN audiobook_narration n ON n.narration_id = v.narration_id
+WHERE v.source_id = :sourceId;
+
+variantsByWork:
+SELECT v.variant_id
+FROM audiobook_variant v
+JOIN audiobook_narration n ON n.narration_id = v.narration_id
+WHERE n.work_id = :workId;
+
+deleteChaptersByWork:
+DELETE FROM audiobook_chapter
+WHERE variant_id IN (
+    SELECT v.variant_id FROM audiobook_variant v
+    JOIN audiobook_narration n ON n.narration_id = v.narration_id
+    WHERE n.work_id = :workId
+);
+
+deleteVariantsByWork:
+DELETE FROM audiobook_variant
+WHERE narration_id IN (SELECT narration_id FROM audiobook_narration WHERE work_id = :workId);
+
+deleteBookmarksByWork:
+DELETE FROM audiobook_bookmark
+WHERE narration_id IN (SELECT narration_id FROM audiobook_narration WHERE work_id = :workId);
+
+deleteListenSessionsByWork:
+DELETE FROM audiobook_listen_session
+WHERE narration_id IN (SELECT narration_id FROM audiobook_narration WHERE work_id = :workId);
+
+deleteProgressByWork:
+DELETE FROM audiobook_progress WHERE work_id = :workId;
+
+deleteNarrationsByWork:
+DELETE FROM audiobook_narration WHERE work_id = :workId;
+
+deleteWork:
+DELETE FROM audiobook_work WHERE work_id = :workId;
+
 allBookmarks:
 SELECT * FROM audiobook_bookmark;

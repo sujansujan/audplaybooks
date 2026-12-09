@@ -109,7 +109,12 @@ class NocturneAutoDownloadService : Service() {
         val narratorsRaw = intent?.getStringExtra(EXTRA_NARRATORS).orEmpty()
         val coverUrl = intent?.getStringExtra(EXTRA_COVER_URL).orEmpty()
         val asin = intent?.getStringExtra(EXTRA_ASIN).orEmpty()
+        val abbMirror = intent?.getStringExtra(EXTRA_ABB_MIRROR).orEmpty()
         val forceCellular = intent?.getBooleanExtra(EXTRA_FORCE_CELLULAR, false) == true
+
+        if (abbMirror.isNotBlank()) {
+            bridgePrefs.recordSyncedAbbMirror(abbMirror)
+        }
 
         scope.launch {
             handleMagnetRequest(magnetUri, title, authorsRaw, narratorsRaw, coverUrl, asin, forceCellular)
@@ -152,6 +157,7 @@ class NocturneAutoDownloadService : Service() {
                 ),
             )
             bridgePrefs.recordEvent("Queued for Wi-Fi: $label")
+            NocturnePendingFlushWorker.scheduleOnWifi(this)
             postNotification(
                 id = notifIdFor(hash),
                 title = "Queued for Wi-Fi: $label",
@@ -205,6 +211,9 @@ class NocturneAutoDownloadService : Service() {
 
                 val opened = repository.saveOpened(magnetSource, details)
                 repository.setInLibrary(opened.workId, true)
+                if (asin.isNotBlank()) {
+                    bridgePrefs.recordAsin(opened.workId.value, opened.variantId.value, asin)
+                }
                 downloadManager.startDownload(opened.variantId, opened.workId, pinFullBook = true)
                 bridgePrefs.recordEvent("Downloading: ${details.book.title}")
 
@@ -353,6 +362,7 @@ class NocturneAutoDownloadService : Service() {
         const val EXTRA_NARRATORS = "narrators"
         const val EXTRA_COVER_URL = "cover_url"
         const val EXTRA_ASIN = "asin"
+        const val EXTRA_ABB_MIRROR = "abb_mirror"
         const val EXTRA_FORCE_CELLULAR = "force_cellular"
 
         fun startMagnetDownload(

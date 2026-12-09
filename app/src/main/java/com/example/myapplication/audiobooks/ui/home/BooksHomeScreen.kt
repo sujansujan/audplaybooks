@@ -30,15 +30,21 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -85,6 +91,14 @@ private enum class LibraryFilter(val label: String) {
     IN_PROGRESS("In Progress"),
 }
 
+private enum class LibrarySort(val label: String) {
+    RECENT("Recent"),
+    TITLE("A–Z"),
+    AUTHOR("Author");
+
+    fun next(): LibrarySort = entries[(ordinal + 1) % entries.size]
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @UnstableApi
 @Composable
@@ -111,9 +125,13 @@ fun BooksHomeScreen(
     val launch by vm.launch.collectAsStateWithLifecycle()
     val importing by vm.importing.collectAsStateWithLifecycle()
     val importProblem by vm.importProblem.collectAsStateWithLifecycle()
+    val scanningShared by vm.scanningShared.collectAsStateWithLifecycle()
     val downloadsMap by downloadManager.downloads.collectAsStateWithLifecycle()
 
     var filter by remember { mutableStateOf(LibraryFilter.ALL) }
+    var sort by remember { mutableStateOf(LibrarySort.RECENT) }
+    var groupBySeries by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
 
     val folderPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocumentTree(),
@@ -148,15 +166,46 @@ fun BooksHomeScreen(
     }
 
     val books = library.orEmpty()
-    val filteredBooks = remember(books, filter, downloadsMap, continueByVariant) {
-        when (filter) {
+    val filteredBooks = remember(books, filter, sort, searchQuery, downloadsMap, continueByVariant) {
+        val query = searchQuery.trim().lowercase()
+        val byFilter = when (filter) {
             LibraryFilter.ALL -> books
             LibraryFilter.DOWNLOADED -> books.filter { b ->
-                b.local || b.variantId?.value?.let { downloadsMap[it]?.status == DownloadStatus.COMPLETED } == true
+                val vid = b.variantId?.value
+                b.local ||
+                    vid?.startsWith("shared-dir:") == true ||
+                    vid?.let { downloadsMap[it]?.status == DownloadStatus.COMPLETED } == true
             }
             LibraryFilter.IN_PROGRESS -> books.filter { b ->
                 b.variantId?.value?.let { continueByVariant.containsKey(it) } == true
             }
+        }
+        val byQuery = if (query.isEmpty()) byFilter else byFilter.filter { b ->
+            b.title.contains(query, ignoreCase = true) ||
+                b.authors.any { it.contains(query, ignoreCase = true) } ||
+                b.seriesTitle.orEmpty().contains(query, ignoreCase = true)
+        }
+        when (sort) {
+            LibrarySort.RECENT -> byQuery
+            LibrarySort.TITLE -> byQuery.sortedBy { it.title.lowercase() }
+            LibrarySort.AUTHOR -> byQuery.sortedWith(
+                compareBy<LibraryBook> { it.authors.firstOrNull()?.lowercase().orEmpty() }
+                    .thenBy { it.title.lowercase() },
+            )
+        }
+    }
+    val hasSeriesGroups = remember(filteredBooks) {
+        filteredBooks.any { !it.seriesTitle.isNullOrBlank() }
+    }
+    val groupedSeries: List<Pair<String, List<LibraryBook>>> = remember(filteredBooks, groupBySeries, hasSeriesGroups) {
+        if (!groupBySeries || !hasSeriesGroups) emptyList()
+        else {
+            val withSeries = filteredBooks.filter { !it.seriesTitle.isNullOrBlank() }
+                .groupBy { it.seriesTitle!!.trim() }
+                .toSortedMap(String.CASE_INSENSITIVE_ORDER)
+                .map { it.key to it.value }
+            val standalone = filteredBooks.filter { it.seriesTitle.isNullOrBlank() }
+            if (standalone.isNotEmpty()) withSeries + ("Standalone" to standalone) else withSeries
         }
     }
 
@@ -195,6 +244,17 @@ fun BooksHomeScreen(
                                 .semantics { heading() },
                         )
                         RoundBarButton(
+                            icon = Icons.Rounded.Refresh,
+                            description = if (scanningShared) "Scanning shared folder" else "Scan shared folder",
+                            isDark = isDark,
+                            onClick = {
+                                if (!scanningShared) {
+                                    vm.scanSharedFolder()
+                                    MiniNotif.show(context, "Scanning shared audiobook folder…")
+                                }
+                            },
+                        )
+                        RoundBarButton(
                             icon = Icons.Rounded.CreateNewFolder,
                             description = strings.addFolder,
                             isDark = isDark,
@@ -210,6 +270,7 @@ fun BooksHomeScreen(
                         }
                     }
                     val subtitle = when {
+                        scanningShared -> "Scanning shared folder…"
                         importing > 0 -> strings.adding
                         continueItems.isNotEmpty() -> strings.inProgress(continueItems.size)
                         weekMs >= 60_000 -> strings.thisWeek(strings.duration(weekMs / 1000))
@@ -240,6 +301,30 @@ fun BooksHomeScreen(
             }
 
             if (books.isNotEmpty()) {
+                item(key = "library-search") {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        singleLine = true,
+                        placeholder = { Text("Filter library by title, author, or series", fontSize = 14.sp) },
+                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(onClick = { searchQuery = "" }) {
+                                    Icon(Icons.Rounded.Clear, contentDescription = "Clear filter")
+                                }
+                            }
+                        },
+                        shape = RoundedCornerShape(16.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = IosDesign.groupRowBackground(isDark),
+                            unfocusedContainerColor = IosDesign.groupRowBackground(isDark),
+                            focusedBorderColor = MaterialTheme.colorScheme.primary,
+                            unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
+                        ),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 item(key = "filters") {
                     Row(
                         modifier = Modifier
@@ -247,10 +332,10 @@ fun BooksHomeScreen(
                             .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
+                        val primary = MaterialTheme.colorScheme.primary
+                        val onPrimary = MaterialTheme.colorScheme.onPrimary
                         LibraryFilter.entries.forEach { entry ->
                             val selected = entry == filter
-                            val primary = MaterialTheme.colorScheme.primary
-                            val onPrimary = MaterialTheme.colorScheme.onPrimary
                             Box(
                                 modifier = Modifier
                                     .defaultMinSize(minHeight = 44.dp)
@@ -274,23 +359,98 @@ fun BooksHomeScreen(
                                 )
                             }
                         }
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 44.dp)
+                                .clip(CircleShape)
+                                .background(IosDesign.groupRowBackground(isDark))
+                                .border(
+                                    width = 1.dp,
+                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
+                                    shape = CircleShape,
+                                )
+                                .clickable(onClickLabel = "Cycle library sort") { sort = sort.next() }
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "Sort: ${sort.label}",
+                                color = ink,
+                                fontFamily = SnProFamily,
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 14.sp,
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 44.dp)
+                                .clip(CircleShape)
+                                .background(if (groupBySeries) primary else IosDesign.groupRowBackground(isDark))
+                                .border(
+                                    width = 1.dp,
+                                    color = if (groupBySeries) primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
+                                    shape = CircleShape,
+                                )
+                                .selectable(selected = groupBySeries, role = Role.Switch, onClick = { groupBySeries = !groupBySeries })
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "By Series",
+                                color = if (groupBySeries) onPrimary else ink,
+                                fontFamily = SnProFamily,
+                                fontWeight = if (groupBySeries) FontWeight.SemiBold else FontWeight.Medium,
+                                fontSize = 14.sp,
+                            )
+                        }
                     }
                 }
             }
 
-            items(filteredBooks, key = { it.workId.value }) { book ->
-                val vid = book.variantId?.value
-                val dl = vid?.let { downloadsMap[it] }
-                val prog = vid?.let { continueByVariant[it] }
-                LibraryBookCard(
-                    book = book,
-                    download = dl,
-                    progress = prog,
-                    strings = strings,
-                    isDark = isDark,
-                    onClick = { openDetails(book) },
-                    onPlay = { vm.playLibrary(book) },
-                )
+            if (groupBySeries && groupedSeries.isNotEmpty()) {
+                groupedSeries.forEach { (seriesName, seriesBooks) ->
+                    item(key = "series_$seriesName") {
+                        Text(
+                            text = "$seriesName (${seriesBooks.size})",
+                            color = MaterialTheme.colorScheme.primary,
+                            fontFamily = SnProFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            modifier = Modifier
+                                .padding(top = 6.dp, bottom = 2.dp, start = 4.dp)
+                                .semantics { heading() },
+                        )
+                    }
+                    items(seriesBooks, key = { "${seriesName}_${it.workId.value}" }) { book ->
+                        val vid = book.variantId?.value
+                        val dl = vid?.let { downloadsMap[it] }
+                        val prog = vid?.let { continueByVariant[it] }
+                        LibraryBookCard(
+                            book = book,
+                            download = dl,
+                            progress = prog,
+                            strings = strings,
+                            isDark = isDark,
+                            onClick = { openDetails(book) },
+                            onPlay = { vm.playLibrary(book) },
+                        )
+                    }
+                }
+            } else {
+                items(filteredBooks, key = { it.workId.value }) { book ->
+                    val vid = book.variantId?.value
+                    val dl = vid?.let { downloadsMap[it] }
+                    val prog = vid?.let { continueByVariant[it] }
+                    LibraryBookCard(
+                        book = book,
+                        download = dl,
+                        progress = prog,
+                        strings = strings,
+                        isDark = isDark,
+                        onClick = { openDetails(book) },
+                        onPlay = { vm.playLibrary(book) },
+                    )
+                }
             }
 
             if (library != null && books.isEmpty()) {
@@ -447,7 +607,9 @@ private fun LibraryBookCard(
     val ink = MaterialTheme.colorScheme.onBackground
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val isDownloading = download != null && (download.status == DownloadStatus.DOWNLOADING || download.status == DownloadStatus.CONNECTING)
-    val isOffline = book.local || download?.status == DownloadStatus.COMPLETED
+    val isOffline = book.local ||
+        book.variantId?.value?.startsWith("shared-dir:") == true ||
+        download?.status == DownloadStatus.COMPLETED
 
     Row(
         modifier = Modifier

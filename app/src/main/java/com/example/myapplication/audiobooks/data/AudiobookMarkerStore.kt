@@ -11,29 +11,36 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
-/** Маркер — место в книге, куда пользователь хочет вернуться: позиция на шкале книги (все треки подряд). */
+/** Bookmark at a global position across the tracks of a narration. */
 data class AudiobookMarker(
     val id: String,
     val globalMs: Long,
     val createdAt: Long,
+    val chapterIndex: Int = 0,
+    val note: String? = null,
 )
 
 /**
- * Маркеры аудиокниг по озвучке — таблица `audiobook_bookmark`: у каждой озвучки своя шкала
- * времени, позиция из одной в другой ничего не значит. Удаление озвучки уносит её маркеры каскадом.
+ * Per-narration bookmarks stored in `audiobook_bookmark`.
  */
 class AudiobookMarkerStore(private val db: AudiobookDatabase) {
     private val q get() = db.audiobookQueries
 
     fun markers(narrationId: String): Flow<List<AudiobookMarker>> =
         q.bookmarksByNarration(narrationId).asFlow().mapToList(Dispatchers.IO)
-            .map { rows -> rows.map { AudiobookMarker(it.id, it.global_ms, it.created_at) } }
+            .map { rows ->
+                rows.map {
+                    AudiobookMarker(
+                        id = it.id,
+                        globalMs = it.global_ms,
+                        createdAt = it.created_at,
+                        chapterIndex = it.chapter_idx.toInt(),
+                        note = it.note,
+                    )
+                }
+            }
             .distinctUntilChanged()
 
-    /**
-     * Новый маркер. Рядом (ближе [MERGE_WINDOW_MS]) с уже стоящим второй не ставится. Озвучка
-     * заводится в базе с первым сохранением прогресса; маркер до этого момента молча не ставится.
-     */
     suspend fun add(narrationId: String, globalMs: Long, chapterIndex: Int, chapterOffsetMs: Long) =
         withContext(Dispatchers.IO) {
             val existing = q.bookmarksByNarration(narrationId).executeAsList()
@@ -53,12 +60,15 @@ class AudiobookMarkerStore(private val db: AudiobookDatabase) {
             }
         }
 
+    suspend fun updateNote(markerId: String, note: String?) = withContext(Dispatchers.IO) {
+        q.updateBookmarkNote(note?.trim()?.takeIf { it.isNotEmpty() }, markerId)
+    }
+
     suspend fun remove(marker: AudiobookMarker) = withContext(Dispatchers.IO) {
         q.deleteBookmark(marker.id)
     }
 
     companion object {
-        /** Два нажатия подряд в одном месте — один маркер, а не две точки друг на друге. */
         const val MERGE_WINDOW_MS = 5_000L
     }
 }

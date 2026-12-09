@@ -60,6 +60,8 @@ data class BookDownloadState(
     val source: String = "",
     val key: String = "",
     val localPath: String? = null,
+    val isPinnedFullBook: Boolean = true,
+    val isCellularWindowLimited: Boolean = false,
 )
 
 @Serializable
@@ -238,9 +240,20 @@ class AudiobookDownloadManager(
         }
     }
 
+    fun trackedLocalPaths(): Set<String> =
+        buildSet {
+            httpStore.value.values.mapTo(this) { it.folderPath }
+            _downloads.value.values.mapNotNullTo(this) { it.localPath }
+            torrentHashes.values.mapNotNullTo(this) { torrents.savePathOf(it) }
+        }
+
+    fun pinFullBook(variantId: VariantId, workId: WorkId) {
+        startDownload(variantId, workId, pinFullBook = true)
+    }
+
     fun startDownload(variantId: VariantId, workId: WorkId, pinFullBook: Boolean = true) {
         val key = variantId.value
-        if (key.startsWith("local:")) return
+        if (key.startsWith("local:") || key.startsWith("shared-dir:")) return
 
         if (pinFullBook) {
             pinnedVariants.add(key)
@@ -506,6 +519,7 @@ class AudiobookDownloadManager(
             snap.isPaused -> DownloadStatus.PAUSED
             else -> DownloadStatus.DOWNLOADING
         }
+        val isPinned = (key in pinnedVariants) || torrents.isPinned(snap.hash)
         setState(
             BookDownloadState(
                 variantId = key,
@@ -522,6 +536,8 @@ class AudiobookDownloadManager(
                 source = source.ifBlank { prev?.source.orEmpty() },
                 key = bookKey.ifBlank { prev?.key.orEmpty() },
                 localPath = snap.savePath ?: prev?.localPath,
+                isPinnedFullBook = isPinned,
+                isCellularWindowLimited = !isPinned && !isWifi() && status != DownloadStatus.COMPLETED,
             ),
         )
     }
@@ -594,6 +610,8 @@ class AudiobookDownloadManager(
                                 source = source,
                                 key = bookKey,
                                 localPath = bookDir.absolutePath,
+                                isPinnedFullBook = false,
+                                isCellularWindowLimited = true,
                             ),
                         )
                         while (scope.isActive && shouldThrottleCellular(key, index, existingPartLen, savedTracks, manifest)) {
@@ -683,6 +701,7 @@ class AudiobookDownloadManager(
                                         } else {
                                             ((index + 0.5f) / tracks.size.coerceAtLeast(1)).coerceIn(0f, 0.99f)
                                         }
+                                        val isPinned = key in pinnedVariants
                                         setState(
                                             BookDownloadState(
                                                 variantId = key,
@@ -698,6 +717,8 @@ class AudiobookDownloadManager(
                                                 source = source,
                                                 key = bookKey,
                                                 localPath = bookDir.absolutePath,
+                                                isPinnedFullBook = isPinned,
+                                                isCellularWindowLimited = !isPinned && !isWifi(),
                                             ),
                                         )
                                     }

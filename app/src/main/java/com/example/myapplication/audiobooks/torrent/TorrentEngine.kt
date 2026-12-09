@@ -498,6 +498,8 @@ class TorrentEngine(
     fun fileOnDisk(handle: TorrentHandle, index: Int): File =
         File(handle.savePath(), handle.torrentFile().files().filePath(index))
 
+    fun isPinned(hash: String): Boolean = hash.lowercase() in pinnedHashes
+
     /** Раздача скачана целиком — её можно слушать без сети. */
     fun isComplete(hash: String): Boolean =
         runCatching { session.find(Sha1Hash.parseHex(hash))?.status()?.isFinished == true }.getOrDefault(false)

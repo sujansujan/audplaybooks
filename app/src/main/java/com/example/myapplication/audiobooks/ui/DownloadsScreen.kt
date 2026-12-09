@@ -79,11 +79,13 @@ import com.example.myapplication.audiobooks.playback.AudiobookDownloadManager
 import com.example.myapplication.audiobooks.playback.AudiobookLauncher
 import com.example.myapplication.audiobooks.playback.BookDownloadState
 import com.example.myapplication.audiobooks.playback.DownloadStatus
+import com.example.myapplication.audiobooks.playback.DownloadUiFormat
 import com.example.myapplication.ui.shared.mininotif.MiniNotif
 import com.example.myapplication.ui.shared.theme.IosDesign
 import com.example.myapplication.ui.shared.theme.SnProFamily
 import com.example.myapplication.ui.shared.theme.appError
 import com.example.myapplication.ui.shared.theme.appSuccess
+import com.example.myapplication.ui.shared.theme.appTertiary
 import com.example.myapplication.ui.shared.theme.appWarning
 import com.example.myapplication.ui.shared.theme.isAppInDarkTheme
 import kotlinx.coroutines.launch
@@ -182,6 +184,14 @@ fun DownloadsScreen(
         scope.launch {
             val workId = repository.localBook(vid)?.opened?.workId ?: WorkId(dl.variantId)
             downloadManager.resumeDownload(vid, workId)
+        }
+    }
+
+    fun pinFullBookItem(dl: BookDownloadState) {
+        val vid = VariantId(dl.variantId)
+        scope.launch {
+            val workId = repository.localBook(vid)?.opened?.workId ?: WorkId(dl.variantId)
+            downloadManager.pinFullBook(vid, workId)
         }
     }
 
@@ -351,6 +361,7 @@ fun DownloadsScreen(
                         onPause = { downloadManager.pauseDownload(VariantId(dl.variantId)) },
                         onResume = { resumeItem(dl) },
                         onDelete = { downloadManager.deleteDownload(VariantId(dl.variantId)) },
+                        onPinFullBook = { pinFullBookItem(dl) },
                     )
                 }
             }
@@ -384,6 +395,7 @@ fun DownloadsScreen(
                         onPause = {},
                         onResume = {},
                         onDelete = { downloadManager.deleteDownload(VariantId(dl.variantId)) },
+                        onPinFullBook = {},
                     )
                 }
             }
@@ -442,6 +454,7 @@ private fun DownloadItemCard(
     onPause: () -> Unit,
     onResume: () -> Unit,
     onDelete: () -> Unit,
+    onPinFullBook: () -> Unit,
 ) {
     val ink = MaterialTheme.colorScheme.onBackground
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -535,10 +548,12 @@ private fun DownloadItemCard(
                     trackColor = ink.copy(alpha = 0.14f),
                 )
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val eta = DownloadUiFormat.formatEta(dl.totalBytes - dl.downloadedBytes, dl.speedBytesPerSec)
                     val info = buildString {
                         append("${(dl.progress * 100).toInt()}% · ${formatSizeMb(dl.downloadedBytes)}")
                         if (dl.totalBytes > 0L) append(" / ${formatSizeMb(dl.totalBytes)}")
                         if (dl.speedBytesPerSec > 0L) append(" · ${formatSpeed(dl.speedBytesPerSec)}")
+                        if (eta != null) append(" · $eta")
                         if (dl.peers > 0) append(" · ${dl.peers} peers")
                     }
                     Text(info, color = muted, fontFamily = SnProFamily, fontSize = 13.sp, modifier = Modifier.weight(1f))
@@ -560,6 +575,17 @@ private fun DownloadItemCard(
                     }
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StorageModeChip(dl = dl, isDark = isDark)
+                    if (dl.isCellularWindowLimited) {
+                        Button(
+                            onClick = onPinFullBook,
+                            colors = ButtonDefaults.buttonColors(containerColor = primary, contentColor = onPrimary),
+                            shape = CircleShape,
+                            modifier = Modifier.defaultMinSize(minHeight = 44.dp),
+                        ) {
+                            Text("Pin Full Book", fontFamily = SnProFamily, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                     OutlinedButton(onClick = onPause, shape = CircleShape, border = outlineBorder, colors = outlinedColors, modifier = Modifier.defaultMinSize(minHeight = 44.dp)) {
                         Text("Pause", fontFamily = SnProFamily, fontSize = 13.sp)
                     }
@@ -586,6 +612,12 @@ private fun DownloadItemCard(
                     fontSize = 13.sp,
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StorageModeChip(dl = dl, isDark = isDark)
+                    if (dl.isCellularWindowLimited) {
+                        OutlinedButton(onClick = onPinFullBook, shape = CircleShape, border = outlineBorder, colors = outlinedColors, modifier = Modifier.defaultMinSize(minHeight = 44.dp)) {
+                            Text("Pin Full Book", fontFamily = SnProFamily, fontSize = 13.sp)
+                        }
+                    }
                     Button(
                         onClick = onResume,
                         colors = ButtonDefaults.buttonColors(containerColor = primary, contentColor = onPrimary),
@@ -624,7 +656,7 @@ private fun DownloadItemCard(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            text = if (dl.totalBytes > 0L) "Offline · ${formatSizeMb(dl.totalBytes)}" else "Offline · Ready",
+                            text = if (dl.totalBytes > 0L) "Offline · Full book · ${formatSizeMb(dl.totalBytes)}" else "Offline · Full book",
                             color = successColor,
                             fontFamily = SnProFamily,
                             fontWeight = FontWeight.SemiBold,
@@ -676,8 +708,26 @@ private fun IconPillButton(
     }
 }
 
-private fun formatSizeMb(bytes: Long): String = "%.1f MB".format(bytes / (1024.0 * 1024.0))
+@Composable
+private fun StorageModeChip(dl: BookDownloadState, isDark: Boolean) {
+    val label = if (dl.isCellularWindowLimited) "100 MB cellular buffer" else "Full book"
+    val color = if (dl.isCellularWindowLimited) appTertiary(isDark) else appSuccess(isDark)
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(color.copy(alpha = 0.16f))
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+    ) {
+        Text(
+            text = label,
+            color = color,
+            fontFamily = SnProFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 12.sp,
+        )
+    }
+}
 
-private fun formatSpeed(bytesPerSec: Long): String =
-    if (bytesPerSec >= 1024 * 1024) "%.1f MB/s".format(bytesPerSec / (1024.0 * 1024.0))
-    else "${(bytesPerSec / 1024L).coerceAtLeast(1L)} KB/s"
+private fun formatSizeMb(bytes: Long): String = DownloadUiFormat.formatSizeMb(bytes)
+
+private fun formatSpeed(bytesPerSec: Long): String = DownloadUiFormat.formatSpeed(bytesPerSec)

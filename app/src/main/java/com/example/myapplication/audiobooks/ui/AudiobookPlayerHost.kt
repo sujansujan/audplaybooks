@@ -22,11 +22,14 @@ import android.content.ComponentName
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.VectorConverter
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -50,6 +53,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.graphics.luminance
@@ -68,8 +72,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
-import com.example.myapplication.audiobooks.playback.AudioLevelMeter
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -208,6 +210,7 @@ fun AudiobookPlayerHost(language: AppLanguage = AppLanguage.EN, modifier: Modifi
                 state.sleepRemainingMs = controller.sessionExtras.getLong(AudiobookSessionCommands.REMAINING_MS, -1L)
                 state.skipSilenceLevel = controller.sessionExtras.getInt(AudiobookSessionCommands.SKIP_SILENCE_LEVEL, 0)
                 state.voiceBoost = controller.sessionExtras.getBoolean(AudiobookSessionCommands.VOICE_BOOST, false)
+                state.shakeToExtend = controller.sessionExtras.getBoolean(AudiobookSessionCommands.SHAKE_TO_EXTEND, true)
                 val noticeSeq = controller.sessionExtras.getInt(AudiobookSessionCommands.SOURCE_NOTICE_SEQ, 0)
                 if (noticeSeq != state.sourceNotice.first) {
                     state.sourceNotice = noticeSeq to controller.sessionExtras.getString(AudiobookSessionCommands.SOURCE_NOTICE).orEmpty()
@@ -347,53 +350,35 @@ fun AudiobookPlayerHost(language: AppLanguage = AppLanguage.EN, modifier: Modifi
 
     BoxWithConstraints(modifier.fillMaxSize()) {
         val density = LocalDensity.current
-        val miniWidthDp = minOf(maxWidth - 32.dp, MiniWidth)
+        val sideMarginDp = 12.dp
+        val miniWidthDp = (maxWidth - sideMarginDp * 2).coerceAtLeast(160.dp)
         val miniW = with(density) { miniWidthDp.toPx() }
         val miniH = with(density) { MiniHeight.toPx() }
-        val marginPx = with(density) { 16.dp.toPx() }
-        // Над доком капсула стоит, только пока он на экране; на страницах без дока (и когда док спрятан)
-        // она садится к нижнему краю над навигацией, а не висит на высоте, где дока уже нет.
+        val marginPx = with(density) { sideMarginDp.toPx() }
         val dockClearance = MiniPlayerClearance.bottom
         val dockPx = WindowInsets.navigationBars.getBottom(density).toFloat() +
-            with(density) { (if (dockClearance > 0.dp) dockClearance + 10.dp else 16.dp).toPx() }
-        val topPx = WindowInsets.statusBars.getTop(density).toFloat() + marginPx
+            with(density) { (if (dockClearance > 0.dp) dockClearance + 8.dp else 12.dp).toPx() }
         val widthPx = with(density) { maxWidth.toPx() }
         val heightPx = with(density) { maxHeight.toPx() }
-        val right = (widthPx - miniW - marginPx).coerceAtLeast(marginPx)
         val bottom = (heightPx - miniH - dockPx).coerceAtLeast(marginPx)
-        val miniOffset = remember(widthPx, heightPx) { Animatable(Offset(right, bottom), Offset.VectorConverter) }
-        val miniRadiusPx = miniH / 2f
-        var atBottom by remember { mutableStateOf(true) }
-        // Закрыть: пауза и пустая очередь — мини-плеер уходит, место в книге сохранено, книга остаётся в «Продолжить».
+        val miniOffset = remember(widthPx, heightPx) { Animatable(Offset(marginPx, bottom), Offset.VectorConverter) }
+        val miniRadiusPx = with(density) { 16.dp.toPx() }
         fun closeMini() {
             performHaptic(view, Haptic.Light)
             state.controller?.run { pause(); stop(); clearMediaItems() }
         }
-        // Смахнули капсулу вниз за край, как мини-плеер в YouTube: она уезжает, плеер закрывается, а в
-        // исходную точку капсула возвращается уже невидимой — к следующему запуску книги.
         fun dismissMini() {
             scope.launch {
-                miniOffset.animateTo(Offset(miniOffset.value.x, heightPx), MotionTokens.springSurface())
+                miniOffset.animateTo(Offset(marginPx, heightPx), MotionTokens.springSurface())
                 closeMini()
                 kotlinx.coroutines.delay(300)
-                atBottom = true
-                miniOffset.snapTo(Offset(right, bottom))
+                miniOffset.snapTo(Offset(marginPx, bottom))
             }
         }
-        fun snapToCorner(leftSide: Boolean, topSide: Boolean) {
-            atBottom = !topSide
-            scope.launch {
+        LaunchedEffect(bottom, marginPx) {
+            if (kotlin.math.abs(miniOffset.value.y - bottom) > 1f || kotlin.math.abs(miniOffset.value.x - marginPx) > 1f) {
                 miniOffset.animateTo(
-                    Offset(if (leftSide) marginPx else right, if (topSide) topPx else bottom),
-                    MotionTokens.springSurface(),
-                )
-            }
-        }
-        // Док появился или спрятался: капсула, стоящая внизу, переезжает на новую высоту.
-        LaunchedEffect(bottom) {
-            if (atBottom && kotlin.math.abs(miniOffset.value.y - bottom) > 1f) {
-                miniOffset.animateTo(
-                    Offset(miniOffset.value.x.coerceIn(marginPx, right), bottom),
+                    Offset(marginPx, bottom),
                     MotionTokens.springSurface(),
                 )
             }
@@ -463,34 +448,35 @@ fun AudiobookPlayerHost(language: AppLanguage = AppLanguage.EN, modifier: Modifi
                     strings = strings,
                     onClose = ::closeMini,
                     onExpand = { expand() },
-                    onDrag = { delta ->
+                    onDragY = { dy ->
                         scope.launch {
-                            miniOffset.snapTo(Offset(
-                                (miniOffset.value.x + delta.x).coerceIn(marginPx, right),
-                                // Вниз можно тянуть дальше стоянки: так капсулу смахивают, чтобы закрыть.
-                                (miniOffset.value.y + delta.y).coerceIn(topPx, bottom + miniH * 1.2f),
-                            ))
-                        }
-                    },
-                    onDragEnd = { velocityY ->
-                        val pushed = miniOffset.value.y - bottom
-                        if (pushed > miniH * 0.45f || (velocityY > 1800f && pushed > -miniH)) {
-                            dismissMini()
-                        } else {
-                            snapToCorner(
-                                leftSide = miniOffset.value.x + miniW / 2 < widthPx / 2,
-                                topSide = miniOffset.value.y + miniH / 2 < heightPx / 2,
+                            miniOffset.snapTo(
+                                Offset(
+                                    marginPx,
+                                    (miniOffset.value.y + dy).coerceIn(bottom - 32f, bottom + miniH * 1.25f),
+                                ),
                             )
                         }
                     },
-                    onMoveToCorner = ::snapToCorner,
+                    onDragEnd = { velocityY ->
+                        val pulledDown = miniOffset.value.y - bottom
+                        when {
+                            pulledDown < -28f || velocityY < -1400f -> {
+                                scope.launch { miniOffset.snapTo(Offset(marginPx, bottom)) }
+                                expand()
+                            }
+                            pulledDown > miniH * 0.42f || velocityY > 1600f -> dismissMini()
+                            else -> scope.launch {
+                                miniOffset.animateTo(Offset(marginPx, bottom), MotionTokens.springSurface())
+                            }
+                        }
+                    },
                     modifier = Modifier
                         .offset { windowRect(expansion.value.coerceIn(0f, 1f)).topLeft.let { IntOffset(it.x.toInt(), it.y.toInt()) } }
                         .size(miniWidthDp, MiniHeight)
                         .graphicsLayer {
-                            // Уходящая вниз капсула бледнеет: видно, что отпускание её закроет.
-                            val sinking = ((miniOffset.value.y - bottom) / (miniH * 1.2f)).coerceIn(0f, 1f)
-                            alpha = (1f - expansion.value / 0.3f).coerceIn(0f, 1f) * (1f - 0.5f * sinking)
+                            val sinking = ((miniOffset.value.y - bottom) / (miniH * 1.25f)).coerceIn(0f, 1f)
+                            alpha = (1f - expansion.value / 0.3f).coerceIn(0f, 1f) * (1f - 0.55f * sinking)
                         },
                 )
             }
@@ -645,11 +631,8 @@ private suspend fun findNarrations(
 // ---------- Мини-плеер ----------
 
 /**
- * Мини-плеер — капсула: круглая обложка, полоса-«волна» (она же прогресс главы) и кнопка play/pause.
- * Матовая капсула, а не стекло: настоящее стекло преломляло бы экран приложения под ним, а для этого
- * весь экран пришлось бы гнать через общий бэкдроп. Поэтому цвет — тёмный/светлый, чуть отличный от фона
- * своей темы. Размер — 2×1 по сетке виджетов. Тап раскрывает плеер, перетаскивание ведёт капсулу к углам,
- * смахивание вниз за край (или долгое нажатие) закрывает: креста нет, в 56dp он не помещается.
+ * Docked Dracula/Alucard mini-player bar with book art, title, chapter subtitle, seek progress bar,
+ * rewind 15s, and play/pause controls. Tap or swipe up expands; swipe down or long-press closes.
  */
 @Composable
 private fun MiniPlayerContent(
@@ -658,62 +641,39 @@ private fun MiniPlayerContent(
     strings: PlayerStrings,
     onClose: () -> Unit,
     onExpand: () -> Unit,
-    onDrag: (Offset) -> Unit,
+    onDragY: (Float) -> Unit,
     onDragEnd: (velocityY: Float) -> Unit,
-    onMoveToCorner: (Boolean, Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val surface = if (dark) DraculaSurface else AlucardSurface
     val ink = if (dark) DraculaForeground else AlucardForeground
-    val onInk = if (dark) DraculaBackgroundDeep else AlucardBackground
-    // Живая «волна»: каждый столбик показывает громкость книги в своей точке вокруг «сейчас» на гладкой
-    // кривой, которую AudioLevelMeter достраивает по отсчётам с самого аудиовыхода плеера (слева недавнее,
-    // справа то, что прозвучит через миг). Каждый кадр пересчитываются только семь высот; подъём быстрый,
-    // спад медленнее и считается по времени кадра, а не по их числу — на 60 и 120 Гц выглядит одинаково.
-    // На паузе столбики оседают и цикл кадров останавливается.
-    val playing = book.isPlaying
-    val levels = remember { FloatArray(WaveBars) }
-    var waveFrame by remember { mutableIntStateOf(0) }
-    LaunchedEffect(playing) {
-        var lastFrameNs = 0L
-        while (isActive) {
-            val frameNs = withFrameNanos { it }
-            val dt = if (lastFrameNs == 0L) 0f else ((frameNs - lastFrameNs) / 1e9f).coerceIn(0f, 0.05f)
-            lastFrameNs = frameNs
-            val rise = 1f - kotlin.math.exp(-dt / WaveAttackSec)
-            val fall = 1f - kotlin.math.exp(-dt / WaveReleaseSec)
-            val now = if (playing) AudioLevelMeter.nowUs() else Long.MIN_VALUE
-            var settled = true
-            for (i in levels.indices) {
-                val target = if (now == Long.MIN_VALUE || now < 0L) 0f
-                else AudioLevelMeter.levelAt(now + (i - WaveBars / 2) * WaveStepUs)
-                // Рост быстрый, спад мягкий: так голос читается как пульс, а не как дрожь.
-                levels[i] += (target - levels[i]) * (if (target > levels[i]) rise else fall)
-                if (levels[i] > 0.02f) settled = false
-            }
-            waveFrame++
-            if (!playing && settled) break
-        }
-    }
-    val label = listOf(book.title, book.author).filter { it.isNotBlank() }.joinToString(" — ")
-    Row(
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val primary = MaterialTheme.colorScheme.primary
+    val onPrimary = MaterialTheme.colorScheme.onPrimary
+    val pos = chapterPosition(book, state.timeline, state.trackPositionMs.longValue)
+    val chapterSubtitle = pos.chapter?.title?.takeIf { it.isNotBlank() }
+        ?: book.author.ifBlank { "Chapter ${pos.index + 1}" }
+    val progress = pos.durationMs?.takeIf { it > 0L }?.let { (pos.positionMs.toFloat() / it).coerceIn(0f, 1f) } ?: 0f
+    val label = listOf(book.title, chapterSubtitle).filter { it.isNotBlank() }.joinToString(" — ")
+
+    Column(
         modifier
+            .clip(RoundedCornerShape(16.dp))
             .background(surface)
+            .border(BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)), RoundedCornerShape(16.dp))
             .pointerInput(book.mediaId) {
-                // Скорость отличает «смахнуть вниз» от доводки к углу. Координаты внутри капсулы едут вместе
-                // с пальцем, поэтому пройденный путь копим сами.
                 val tracker = VelocityTracker()
-                var travelled = Offset.Zero
-                detectDragGestures(
-                    onDragStart = { tracker.resetTracking(); travelled = Offset.Zero },
+                var travelled = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { tracker.resetTracking(); travelled = 0f },
                     onDragEnd = { onDragEnd(tracker.calculateVelocity().y) },
                     onDragCancel = { onDragEnd(0f) },
-                    onDrag = { change, amount ->
+                    onVerticalDrag = { change, dragAmount ->
                         change.consume()
-                        travelled += amount
-                        tracker.addPosition(change.uptimeMillis, travelled)
-                        onDrag(amount)
+                        travelled += dragAmount
+                        tracker.addPosition(change.uptimeMillis, Offset(0f, travelled))
+                        onDragY(dragAmount)
                     },
                 )
             }
@@ -721,50 +681,66 @@ private fun MiniPlayerContent(
             .semantics {
                 contentDescription = label
                 customActions = listOf(
-                    CustomAccessibilityAction(strings.moveMiniTopLeft) { onMoveToCorner(true, true); true },
-                    CustomAccessibilityAction(strings.moveMiniTopRight) { onMoveToCorner(false, true); true },
-                    CustomAccessibilityAction(strings.moveMiniBottomLeft) { onMoveToCorner(true, false); true },
-                    CustomAccessibilityAction(strings.moveMiniBottomRight) { onMoveToCorner(false, false); true },
                     CustomAccessibilityAction(strings.closePlayer) { onClose(); true },
                 )
-            }
-            .padding(horizontal = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            },
     ) {
-        BookArt(book.artworkUri, Modifier.size(44.dp).clip(CircleShape))
-        Spacer(Modifier.width(8.dp))
-        Box(
-            Modifier
+        Row(
+            modifier = Modifier
                 .weight(1f)
-                .height(30.dp)
-                .drawBehind {
-                    if (waveFrame < 0) return@drawBehind   // чтение кадра: перерисовка на каждый кадр цикла
-                    val barW = 3.dp.toPx()
-                    val gap = (size.width - barW) / (WaveBars - 1)
-                    for (i in 0 until WaveBars) {
-                        val h = size.height * (0.14f + 0.86f * levels[i])
-                        val x = i * gap
-                        drawRoundRect(
-                            color = ink,
-                            topLeft = Offset(x, (size.height - h) / 2f),
-                            size = Size(barW, h),
-                            cornerRadius = CornerRadius(barW / 2f),
-                        )
-                    }
-                },
-        )
-        Spacer(Modifier.width(8.dp))
-        Box(
-            Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .background(ink)
-                .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { state.playPause() }
-                .semantics { contentDescription = if (book.isPlaying) strings.pause else strings.play },
-            contentAlignment = Alignment.Center,
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            PhIcon(if (book.isPlaying) R.drawable.ph_pause_fill else R.drawable.ph_play_fill, 20.dp, onInk)
+            BookArt(book.artworkUri, Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)))
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = book.title,
+                    color = ink,
+                    fontFamily = SnProFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = chapterSubtitle,
+                    color = muted,
+                    fontFamily = SnProFamily,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                )
+            }
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { state.seekBack() }
+                    .semantics { contentDescription = strings.back15 },
+                contentAlignment = Alignment.Center,
+            ) {
+                PhIcon(R.drawable.ph_arrow_counter_clockwise, 20.dp, ink)
+            }
+            Box(
+                Modifier
+                    .size(44.dp)
+                    .clip(CircleShape)
+                    .background(primary)
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { state.playPause() }
+                    .semantics { contentDescription = if (book.isPlaying) strings.pause else strings.play },
+                contentAlignment = Alignment.Center,
+            ) {
+                PhIcon(if (book.isPlaying) R.drawable.ph_pause_fill else R.drawable.ph_play_fill, 20.dp, onPrimary)
+            }
         }
+        LinearProgressIndicator(
+            progress = { progress },
+            modifier = Modifier.fillMaxWidth().height(2.5.dp),
+            color = primary,
+            trackColor = ink.copy(alpha = 0.12f),
+        )
     }
 }
 
@@ -1018,23 +994,9 @@ private fun SeekBar(
     )
 }
 
-/** Мини-плеер — капсула; в полный экран она растёт той же пружиной, что и раньше квадрат. */
-// 2×1 по сетке виджетов: две ячейки в ширину, одна в высоту.
-/** Столбиков в «волне» мини-плеера и шаг между точками времени, которые они показывают. */
-private const val WaveBars = 7
-private const val WaveStepUs = 35_000L
-/** Постоянные времени подъёма и спада столбика, секунды. */
-private const val WaveAttackSec = 0.012f
-private const val WaveReleaseSec = 0.09f
-/**
- * Обложка и затемнение полного плеера проявляются, пока капсула гаснет (капсула — от 0 до 0.3).
- * В свёрнутом виде их нет совсем: под белой капсулой с тем же сглаженным контуром тёмная обложка
- * просвечивала по краю тёмной кромкой.
- */
 private fun fullBackdropReveal(expansion: Float): Float = (expansion / 0.3f).coerceIn(0f, 1f)
 
-private val MiniHeight = 56.dp
-private val MiniWidth = 160.dp
+private val MiniHeight = 68.dp
 
 /** Сколько живёт кнопка «Вернуться» после дальнего прыжка. */
 private const val UNDO_SEEK_VISIBLE_MS = 7_000L

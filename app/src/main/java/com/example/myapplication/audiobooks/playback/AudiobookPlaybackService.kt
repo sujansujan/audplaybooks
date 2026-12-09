@@ -61,6 +61,7 @@ class AudiobookPlaybackService : MediaLibraryService() {
     private val okHttpClient: OkHttpClient by inject()
     private val torrents: com.example.myapplication.audiobooks.torrent.TorrentEngine by inject()
     private val downloadManager: AudiobookDownloadManager by inject()
+    private val nocturnePrefs: com.example.myapplication.audiobooks.integration.NocturneBridgePrefs by inject()
     /** Каталог для Android Auto: «Продолжить» и «Библиотека», запуск книги по идентификатору. */
     private val browseTree by lazy {
         AudiobookBrowseTree(repository, chain) { false }
@@ -69,9 +70,25 @@ class AudiobookPlaybackService : MediaLibraryService() {
     private var favoriteWork: String? = null
     private var favoriteJob: Job? = null
     private var isFavorite = false
-    // Своя область без отмены в onDestroy: последняя запись позиции должна дойти до БД.
+    // Keep IO scope alive across onDestroy so final progress & finish sync complete.
     private val progressTracker by lazy {
-        AudiobookProgressTracker(get(), CoroutineScope(SupervisorJob() + Dispatchers.IO))
+        AudiobookProgressTracker(
+            repository = get(),
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+            onBookFinished = { workId, variantId, title, author ->
+                recoveryScope.launch(Dispatchers.IO) {
+                    nocturnePrefs.notifyNocturneBookFinished(
+                        workId = workId.value,
+                        variantId = variantId.value,
+                        title = title,
+                        authors = author?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty(),
+                    )
+                    if (nocturnePrefs.isAutoDeleteOnFinish()) {
+                        downloadManager.deleteDownload(variantId)
+                    }
+                }
+            },
+        )
     }
     private lateinit var player: ExoPlayer
     private val silence = LeveledSilenceChain()
@@ -91,6 +108,7 @@ class AudiobookPlaybackService : MediaLibraryService() {
     private var chapterTimeline: BookTimeline? = null
     private var chapterLoadJob: Job? = null
     private var voiceBoostEnabled = false
+    private var shakeToExtendEnabled = true
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var activeNarrationSpeedKey: String? = null
     private var applyingSavedSpeed = false
@@ -251,11 +269,13 @@ class AudiobookPlaybackService : MediaLibraryService() {
         })
         applySilenceLevel(savedSilenceLevel())
         voiceBoostEnabled = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(AudiobookSessionCommands.VOICE_BOOST, false)
+        shakeToExtendEnabled = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(AudiobookSessionCommands.SHAKE_TO_EXTEND, true)
         attachLoudnessEnhancer(player.audioSessionId)
-        sleepTimer = SleepTimerController(player) { remaining ->
+        sleepTimer = SleepTimerController(player, context = this) { remaining ->
             sleepRemainingMs = remaining ?: -1L
             publishSessionState()
         }
+        sleepTimer.setShakeEnabled(shakeToExtendEnabled)
         player.addListener(playerListener)
 
         val launchApp = PendingIntent.getActivity(
@@ -470,6 +490,7 @@ class AudiobookPlaybackService : MediaLibraryService() {
         putBoolean(AudiobookSessionCommands.SKIP_SILENCE, silence.level != SilenceLevel.OFF)
         putInt(AudiobookSessionCommands.SKIP_SILENCE_LEVEL, silence.level.ordinal)
         putBoolean(AudiobookSessionCommands.VOICE_BOOST, voiceBoostEnabled)
+        putBoolean(AudiobookSessionCommands.SHAKE_TO_EXTEND, shakeToExtendEnabled)
         putString(AudiobookSessionCommands.SOURCE_NOTICE, sourceNotice)
         putInt(AudiobookSessionCommands.SOURCE_NOTICE_SEQ, sourceNoticeSeq)
     }
@@ -515,6 +536,14 @@ class AudiobookPlaybackService : MediaLibraryService() {
         runCatching { loudnessEnhancer?.enabled = enabled }
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
             .putBoolean(AudiobookSessionCommands.VOICE_BOOST, enabled).apply()
+        publishSessionState()
+    }
+
+    private fun setShakeToExtend(enabled: Boolean) {
+        shakeToExtendEnabled = enabled
+        sleepTimer.setShakeEnabled(enabled)
+        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+            .putBoolean(AudiobookSessionCommands.SHAKE_TO_EXTEND, enabled).apply()
         publishSessionState()
     }
 
@@ -672,6 +701,7 @@ class AudiobookPlaybackService : MediaLibraryService() {
                 .add(AudiobookSessionCommands.cancelSleepTimer)
                 .add(AudiobookSessionCommands.setSkipSilence)
                 .add(AudiobookSessionCommands.setVoiceBoost)
+                .add(AudiobookSessionCommands.setShakeToExtend)
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(commands)
@@ -723,6 +753,9 @@ class AudiobookPlaybackService : MediaLibraryService() {
                 }
                 AudiobookSessionCommands.setVoiceBoost.customAction -> {
                     setVoiceBoost(args.getBoolean(AudiobookSessionCommands.VOICE_BOOST, false))
+                }
+                AudiobookSessionCommands.setShakeToExtend.customAction -> {
+                    setShakeToExtend(args.getBoolean(AudiobookSessionCommands.SHAKE_TO_EXTEND, true))
                 }
                 else -> return super.onCustomCommand(session, controller, customCommand, args)
             }

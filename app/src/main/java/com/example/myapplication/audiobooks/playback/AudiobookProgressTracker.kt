@@ -19,9 +19,11 @@ import kotlinx.coroutines.launch
 class AudiobookProgressTracker(
     private val repository: AudiobookRepository,
     private val scope: CoroutineScope,
+    private val onBookFinished: (workId: WorkId, variantId: VariantId, title: String, author: String?) -> Unit = { _, _, _, _ -> },
 ) {
     private var ensuredNarration: String? = null
     private var lastSaved: ProgressSnapshot? = null
+    private val notifiedFinishedWorks = mutableSetOf<String>()
 
     /** [timeline] — шкала варианта [timelineVariant]; для чужого варианта позицию не считаем. */
     fun save(player: Player, timeline: BookTimeline?, timelineVariant: VariantId?) {
@@ -56,6 +58,9 @@ class AudiobookProgressTracker(
                 ensuredNarration = narrationId.value
             }
             repository.saveProgress(snapshot)
+        }
+        if (snapshot.finished && notifiedFinishedWorks.add(workId.value)) {
+            onBookFinished(workId, ref.variant, meta.title, meta.author)
         }
     }
 

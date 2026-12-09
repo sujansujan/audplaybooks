@@ -38,6 +38,8 @@ class AudiobookPlayerState {
     val skipSilence: Boolean get() = skipSilenceLevel != 0
     var voiceBoost by mutableStateOf(false)
         internal set
+    var shakeToExtend by mutableStateOf(true)
+        internal set
 
     /** Последний переход плеера по цепочке сайтов: номер и имя сайта (пусто — запасных нет). */
     var sourceNotice by mutableStateOf(0 to "")

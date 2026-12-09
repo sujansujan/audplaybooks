@@ -34,7 +34,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -45,7 +49,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -76,14 +82,18 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
 import coil3.compose.AsyncImage
+import com.example.myapplication.audiobooks.data.AudiobookMarker
 import com.example.myapplication.audiobooks.data.LOCAL_SOURCE_ID
+import com.example.myapplication.audiobooks.data.local.SharedFolderSource
 import com.example.myapplication.audiobooks.domain.enrichment.BookWorkInfo
 import com.example.myapplication.audiobooks.domain.source.SourceBook
 import com.example.myapplication.audiobooks.domain.source.SourceBookDetails
 import com.example.myapplication.audiobooks.playback.BookDownloadState
 import com.example.myapplication.audiobooks.playback.DownloadStatus
+import com.example.myapplication.audiobooks.playback.DownloadUiFormat
 import com.example.myapplication.audiobooks.ui.AudiobookPlayerState
 import com.example.myapplication.audiobooks.ui.PlayingBars
+import com.example.myapplication.audiobooks.ui.formatClock
 import com.example.myapplication.network.AppLanguage
 import com.example.myapplication.ui.details.ActionButton
 import com.example.myapplication.ui.details.DetailFact
@@ -116,6 +126,7 @@ fun BookDetailsScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val favorite by viewModel.favorite.collectAsStateWithLifecycle()
     val downloadState by viewModel.downloadState.collectAsStateWithLifecycle()
+    val bookmarks by viewModel.bookmarks.collectAsStateWithLifecycle()
     val playerState: AudiobookPlayerState = koinInject()
     val playing = playerState.book?.let { it.isPlaying && it.narrationId != null && it.narrationId == state.opened?.narrationId } == true
     val strings = remember(language) { bookDetailsStrings(language) }
@@ -125,7 +136,7 @@ fun BookDetailsScreen(
     val onBg = MaterialTheme.colorScheme.onBackground
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
 
-    var selectedTab by remember(source, key) { mutableIntStateOf(0) }
+    var selectedTab by remember(source, key) { mutableStateOf(DetailsTab.DETAILS) }
     var menuExpanded by remember { mutableStateOf(false) }
 
     val book = state.details?.book
@@ -174,7 +185,7 @@ fun BookDetailsScreen(
                                 text = { Text(menu.editPeople) },
                                 onClick = { menuExpanded = false; viewModel.openPeople() },
                             )
-                            if (state.source != LOCAL_SOURCE_ID) {
+                            if (state.source != LOCAL_SOURCE_ID && state.source != SharedFolderSource.SOURCE_ID) {
                                 DropdownMenuItem(
                                     text = { Text(menu.wrongSource) },
                                     onClick = { menuExpanded = false; viewModel.rejectSource() },
@@ -185,45 +196,53 @@ fun BookDetailsScreen(
                 }
             }
 
-            // Fast tab switcher when chapters exist
+            // Fast tab switcher for Details / Chapters / Bookmarks
             val durations = state.details?.chapterDurationsSec.orEmpty()
-            if (durations.isNotEmpty()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    listOf(strings.details, "${strings.chapters} (${durations.size})").forEachIndexed { idx, label ->
-                        val active = selectedTab == idx
-                        Box(
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = 44.dp)
-                                .clip(CircleShape)
-                                .background(if (active) MaterialTheme.colorScheme.primary else IosDesign.groupRowBackground(isDark))
-                                .border(
-                                    1.dp,
-                                    if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
-                                    CircleShape,
-                                )
-                                .selectable(selected = active, role = Role.Tab, onClick = { selectedTab = idx })
-                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = label,
-                                color = if (active) MaterialTheme.colorScheme.onPrimary else onBg,
-                                fontFamily = SnProFamily,
-                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                                fontSize = 14.sp,
+            val tabs = remember(durations.size, bookmarks.size, strings) {
+                buildList {
+                    add(DetailsTab.DETAILS to strings.details)
+                    if (durations.isNotEmpty()) {
+                        add(DetailsTab.CHAPTERS to "${strings.chapters} (${durations.size})")
+                    }
+                    add(DetailsTab.BOOKMARKS to "Bookmarks (${bookmarks.size})")
+                }
+            }
+            val effectiveTab = if (tabs.any { it.first == selectedTab }) selectedTab else DetailsTab.DETAILS
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                tabs.forEach { (tab, label) ->
+                    val active = effectiveTab == tab
+                    Box(
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 44.dp)
+                            .clip(CircleShape)
+                            .background(if (active) MaterialTheme.colorScheme.primary else IosDesign.groupRowBackground(isDark))
+                            .border(
+                                1.dp,
+                                if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
+                                CircleShape,
                             )
-                        }
+                            .selectable(selected = active, role = Role.Tab, onClick = { selectedTab = tab })
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = label,
+                            color = if (active) MaterialTheme.colorScheme.onPrimary else onBg,
+                            fontFamily = SnProFamily,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                            fontSize = 14.sp,
+                        )
                     }
                 }
             }
 
-            if (selectedTab == 0 || durations.isEmpty()) {
-                InfoPage(
+            when (effectiveTab) {
+                DetailsTab.DETAILS -> InfoPage(
                     title = shownTitle,
                     cover = shownCover,
                     state = state,
@@ -238,19 +257,27 @@ fun BookDetailsScreen(
                     onPauseDownload = viewModel::pauseDownload,
                     onResumeDownload = viewModel::resumeDownload,
                     onDeleteDownload = viewModel::deleteDownload,
-                    onChapters = { selectedTab = 1 },
+                    onPinFullBook = viewModel::pinFullBook,
+                    onChapters = { selectedTab = DetailsTab.CHAPTERS },
                     onFavorite = viewModel::toggleFavorite,
                     onNarration = viewModel::selectNarration,
                     onOpenBook = onOpenBook,
                     onRetry = viewModel::retry,
                 )
-            } else {
-                ChaptersPage(
+                DetailsTab.CHAPTERS -> ChaptersPage(
                     state = state,
                     strings = strings,
                     isDark = isDark,
                     playing = playing,
                     onChapter = { viewModel.listen(fromChapter = it) },
+                )
+                DetailsTab.BOOKMARKS -> BookmarksPage(
+                    bookmarks = bookmarks,
+                    chapterTitles = state.chapterTitles,
+                    isDark = isDark,
+                    onJump = { marker -> viewModel.listen(startGlobalMs = marker.globalMs) },
+                    onUpdateNote = viewModel::updateBookmarkNote,
+                    onDelete = viewModel::deleteBookmark,
                 )
             }
         }
@@ -308,6 +335,7 @@ private fun InfoPage(
     onPauseDownload: () -> Unit,
     onResumeDownload: () -> Unit,
     onDeleteDownload: () -> Unit,
+    onPinFullBook: () -> Unit,
     onChapters: () -> Unit,
     onFavorite: () -> Unit,
     onNarration: (SourceBook) -> Unit,
@@ -395,7 +423,7 @@ private fun InfoPage(
             state.launchFailed -> StatusLine(strings.launchFailed)
         }
 
-        if (details != null && state.source != LOCAL_SOURCE_ID) {
+        if (details != null && state.source != LOCAL_SOURCE_ID && state.source != SharedFolderSource.SOURCE_ID) {
             Spacer(Modifier.height(14.dp))
             SequentialDownloadCard(
                 dl = downloadState,
@@ -406,6 +434,7 @@ private fun InfoPage(
                 onPause = onPauseDownload,
                 onResume = onResumeDownload,
                 onDelete = onDeleteDownload,
+                onPinFullBook = onPinFullBook,
             )
         }
 
@@ -734,6 +763,7 @@ private fun SequentialDownloadCard(
     onPause: () -> Unit,
     onResume: () -> Unit,
     onDelete: () -> Unit,
+    onPinFullBook: () -> Unit,
 ) {
     val bg = IosDesign.groupRowBackground(isDark)
     val primary = MaterialTheme.colorScheme.primary
@@ -834,10 +864,12 @@ private fun SequentialDownloadCard(
                     color = primary,
                     trackColor = onBg.copy(alpha = 0.14f),
                 )
+                val eta = DownloadUiFormat.formatEta(dl.totalBytes - dl.downloadedBytes, dl.speedBytesPerSec)
                 val sizeLine = buildString {
                     append(formatDlMb(dl.downloadedBytes))
                     if (dl.totalBytes > 0L) append(" / ").append(formatDlMb(dl.totalBytes))
                     if (dl.speedBytesPerSec > 0L) append(" · ").append(formatDlSpeed(dl.speedBytesPerSec))
+                    if (eta != null) append(" · $eta")
                     if (dl.peers > 0) append(" · ${dl.peers} peers")
                 }
                 Text(sizeLine, color = muted, fontFamily = SnProFamily, fontSize = 13.sp)
@@ -845,6 +877,17 @@ private fun SequentialDownloadCard(
                     Text(path, color = muted, fontFamily = SnProFamily, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DetailsStorageBadge(dl = dl, isDark = isDark)
+                    if (dl.isCellularWindowLimited) {
+                        Button(
+                            onClick = onPinFullBook,
+                            colors = ButtonDefaults.buttonColors(containerColor = primary, contentColor = onPrimary),
+                            shape = CircleShape,
+                            modifier = Modifier.defaultMinSize(minHeight = 44.dp),
+                        ) {
+                            Text("Pin Full Book", fontFamily = SnProFamily, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                     OutlinedButton(onClick = onPause, shape = CircleShape, border = outlineBorder, colors = outlinedColors, modifier = Modifier.defaultMinSize(minHeight = 44.dp)) {
                         Text("Pause", fontFamily = SnProFamily, fontSize = 13.sp)
                     }
@@ -872,6 +915,12 @@ private fun SequentialDownloadCard(
                     trackColor = onBg.copy(alpha = 0.14f),
                 )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    DetailsStorageBadge(dl = dl, isDark = isDark)
+                    if (dl.isCellularWindowLimited) {
+                        OutlinedButton(onClick = onPinFullBook, shape = CircleShape, border = outlineBorder, colors = outlinedColors, modifier = Modifier.defaultMinSize(minHeight = 44.dp)) {
+                            Text("Pin Full Book", fontFamily = SnProFamily, fontSize = 13.sp)
+                        }
+                    }
                     Button(
                         onClick = onResume,
                         colors = ButtonDefaults.buttonColors(containerColor = primary, contentColor = onPrimary),
@@ -889,7 +938,7 @@ private fun SequentialDownloadCard(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(Modifier.weight(1f)) {
                         Text(
-                            text = if (dl.totalBytes > 0L) "Offline · ${formatDlMb(dl.totalBytes)}" else "Offline · Ready",
+                            text = if (dl.totalBytes > 0L) "Offline · Full book · ${formatDlMb(dl.totalBytes)}" else "Offline · Full book",
                             color = success,
                             fontFamily = SnProFamily,
                             fontWeight = FontWeight.SemiBold,
@@ -908,8 +957,171 @@ private fun SequentialDownloadCard(
     }
 }
 
-private fun formatDlMb(bytes: Long): String = "%.1f MB".format(bytes / (1024.0 * 1024.0))
+private enum class DetailsTab { DETAILS, CHAPTERS, BOOKMARKS }
 
-private fun formatDlSpeed(bytesPerSec: Long): String =
-    if (bytesPerSec >= 1024 * 1024) "%.1f MB/s".format(bytesPerSec / (1024.0 * 1024.0))
-    else "${(bytesPerSec / 1024L).coerceAtLeast(1L)} KB/s"
+@Composable
+private fun DetailsStorageBadge(dl: BookDownloadState, isDark: Boolean) {
+    val label = if (dl.isCellularWindowLimited) "100 MB cellular buffer" else "Full book"
+    val color = if (dl.isCellularWindowLimited) appTertiary(isDark) else appSuccess(isDark)
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(color.copy(alpha = 0.16f))
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+    ) {
+        Text(
+            text = label,
+            color = color,
+            fontFamily = SnProFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 12.sp,
+        )
+    }
+}
+
+@Composable
+private fun BookmarksPage(
+    bookmarks: List<AudiobookMarker>,
+    chapterTitles: List<String>,
+    isDark: Boolean,
+    onJump: (AudiobookMarker) -> Unit,
+    onUpdateNote: (markerId: String, note: String?) -> Unit,
+    onDelete: (AudiobookMarker) -> Unit,
+) {
+    val onBg = MaterialTheme.colorScheme.onBackground
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val primary = MaterialTheme.colorScheme.primary
+    var editingMarker by remember { mutableStateOf<AudiobookMarker?>(null) }
+    var noteDraft by remember { mutableStateOf("") }
+
+    editingMarker?.let { marker ->
+        AlertDialog(
+            onDismissRequest = { editingMarker = null },
+            title = { Text("Bookmark Note (${formatClock(marker.globalMs)})") },
+            text = {
+                OutlinedTextField(
+                    value = noteDraft,
+                    onValueChange = { noteDraft = it },
+                    placeholder = { Text("Add a note for this timestamp…") },
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onUpdateNote(marker.id, noteDraft)
+                        editingMarker = null
+                    },
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingMarker = null }) { Text("Cancel") }
+            },
+        )
+    }
+
+    if (bookmarks.isEmpty()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 20.dp, vertical = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Bookmark,
+                contentDescription = null,
+                tint = muted,
+                modifier = Modifier.size(32.dp),
+            )
+            Text(
+                text = "No bookmarks yet",
+                color = onBg,
+                fontFamily = SnProFamily,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 17.sp,
+            )
+            Text(
+                text = "Tap the Bookmark button in the player to save timestamps and notes while listening.",
+                color = muted,
+                fontFamily = SnProFamily,
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+            )
+        }
+        return
+    }
+
+    LazyColumn(
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 110.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxSize(),
+    ) {
+        items(bookmarks, key = { it.id }) { marker ->
+            val chapterLabel = chapterTitles.getOrNull(marker.chapterIndex)?.takeIf { it.isNotBlank() }
+                ?: "Chapter ${marker.chapterIndex + 1}"
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(IosDesign.groupRowBackground(isDark))
+                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                    .clickable(onClickLabel = "Jump to ${formatClock(marker.globalMs)}") { onJump(marker) }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(primary.copy(alpha = 0.16f))
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                ) {
+                    Text(
+                        text = formatClock(marker.globalMs),
+                        color = primary,
+                        fontFamily = SnProFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                    )
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = chapterLabel,
+                        color = onBg,
+                        fontFamily = SnProFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 14.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    marker.note?.takeIf { it.isNotBlank() }?.let { note ->
+                        Text(
+                            text = note,
+                            color = muted,
+                            fontFamily = SnProFamily,
+                            fontSize = 13.sp,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                IconButton(
+                    onClick = {
+                        noteDraft = marker.note.orEmpty()
+                        editingMarker = marker
+                    },
+                ) {
+                    Icon(Icons.Rounded.Edit, contentDescription = "Edit bookmark note", tint = onBg)
+                }
+                IconButton(onClick = { onDelete(marker) }) {
+                    Icon(Icons.Rounded.Delete, contentDescription = "Delete bookmark", tint = muted)
+                }
+            }
+        }
+    }
+}
+
+private fun formatDlMb(bytes: Long): String = DownloadUiFormat.formatSizeMb(bytes)
+
+private fun formatDlSpeed(bytesPerSec: Long): String = DownloadUiFormat.formatSpeed(bytesPerSec)

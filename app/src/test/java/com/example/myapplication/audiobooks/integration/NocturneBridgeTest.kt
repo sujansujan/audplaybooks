@@ -38,4 +38,30 @@ class NocturneBridgeTest {
         assertEquals(item, decoded)
         assertTrue(MagnetTorrentSource.looksLikeMagnetOrHash(decoded.magnetUri))
     }
+
+    @Test
+    fun `normalizeMirrorUrl normalizes hosts and rejects invalid inputs`() {
+        assertEquals("https://audiobookbay.lu", NocturneBridgePrefs.normalizeMirrorUrl("audiobookbay.lu/"))
+        assertEquals("http://my.mirror.org", NocturneBridgePrefs.normalizeMirrorUrl("http://my.mirror.org/"))
+        assertEquals("", NocturneBridgePrefs.normalizeMirrorUrl("   "))
+        assertEquals("", NocturneBridgePrefs.normalizeMirrorUrl("ftp://bad.mirror.org"))
+        assertEquals("", NocturneBridgePrefs.normalizeMirrorUrl("not a host"))
+    }
+
+    @Test
+    fun `activeAbbMirrors prioritizes custom and synced mirrors without duplicates`() {
+        val list = NocturneBridgePrefs.activeAbbMirrors(
+            customMirror = "audiobookbay.is/",
+            syncedMirror = "https://abb.custom.example",
+        )
+        assertEquals(
+            listOf(
+                "https://audiobookbay.is",
+                "https://abb.custom.example",
+                "https://audiobookbay.lu",
+                "https://audiobookbay.li",
+            ),
+            list,
+        )
+    }
 }

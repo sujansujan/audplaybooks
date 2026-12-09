@@ -1,0 +1,215 @@
+package com.example.myapplication.audiobooks.data.local
+
+import android.content.Context
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import androidx.media3.common.util.UnstableApi
+import com.example.myapplication.audiobooks.data.AudiobookRepository
+import com.example.myapplication.audiobooks.domain.model.AudioTrack
+import com.example.myapplication.audiobooks.domain.model.Chapter
+import com.example.myapplication.audiobooks.domain.model.MediaManifest
+import com.example.myapplication.audiobooks.domain.model.VariantId
+import com.example.myapplication.audiobooks.domain.source.AudiobookSource
+import com.example.myapplication.audiobooks.domain.source.BookLanguage
+import com.example.myapplication.audiobooks.domain.source.FailureKind
+import com.example.myapplication.audiobooks.domain.source.NaturalAudioOrder
+import com.example.myapplication.audiobooks.domain.source.SourceBook
+import com.example.myapplication.audiobooks.domain.source.SourceBookDetails
+import com.example.myapplication.audiobooks.domain.source.SourceBookRef
+import com.example.myapplication.audiobooks.domain.source.SourceId
+import com.example.myapplication.audiobooks.domain.source.SourceResult
+import com.example.myapplication.audiobooks.torrent.TorrentFiles
+import com.example.myapplication.data.local.JsonMapFileStore
+import java.io.File
+import java.io.FileNotFoundException
+import java.security.MessageDigest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.builtins.serializer
+
+/**
+ * Discovers and serves external audiobook folders placed directly inside [AudiobookStorageFolder]
+ * (outside books managed by AudPlayBooks downloads) so users can drop folders from a PC or another
+ * app and play them seamlessly.
+ */
+@UnstableApi
+class SharedFolderSource(
+    context: Context,
+    private val storageFolder: AudiobookStorageFolder,
+) : AudiobookSource {
+    override val id = SourceId(SOURCE_ID)
+    override val displayName = "Shared Folder"
+    override val languages = setOf(BookLanguage.EN)
+    override val infrastructureGroup = "local_shared"
+
+    private val indexStore = JsonMapFileStore(
+        File(context.filesDir, "audiobooks/shared_folder_index.json"),
+        String.serializer(),
+        "SharedFolderIndex",
+    )
+
+    override suspend fun search(query: String, page: Int): SourceResult<List<SourceBook>> =
+        SourceResult.Ok(emptyList())
+
+    override suspend fun details(ref: SourceBookRef): SourceResult<SourceBookDetails> = withContext(Dispatchers.IO) {
+        indexStore.ensureLoaded()
+        val dirPath = indexStore[ref.key] ?: return@withContext SourceResult.Failed(FailureKind.PARSE)
+        val dir = File(dirPath).takeIf { it.isDirectory } ?: return@withContext SourceResult.Failed(FailureKind.PARSE)
+        val files = collectAudioFiles(dir)
+        if (files.isEmpty()) return@withContext SourceResult.Failed(FailureKind.PARSE)
+        val meta = readBookMetadata(dir, files)
+        val durationsSec = meta.chapters.map { c -> c.durationMs?.div(1000L) }
+        val totalSec = meta.tracks.sumOf { it.durationMs ?: 0L }.takeIf { it > 0L }?.div(1000L)
+        SourceResult.Ok(
+            SourceBookDetails(
+                book = SourceBook(
+                    ref = ref,
+                    title = meta.title,
+                    authors = meta.authors,
+                    narrators = meta.narrators,
+                    coverUrl = meta.coverUrl,
+                    durationSec = totalSec,
+                ),
+                description = "Imported from ${dir.absolutePath}",
+                chapterDurationsSec = durationsSec,
+            ),
+        )
+    }
+
+    override fun supports(variant: VariantId): Boolean = variant.value.startsWith("$SOURCE_ID:")
+
+    override suspend fun refresh(variant: VariantId): MediaManifest = withContext(Dispatchers.IO) {
+        val key = variant.value.removePrefix("$SOURCE_ID:")
+        indexStore.ensureLoaded()
+        val path = indexStore[key] ?: throw FileNotFoundException("Shared folder entry missing for $key")
+        val dir = File(path).takeIf { it.isDirectory }
+            ?: throw FileNotFoundException("Shared folder removed: $path")
+        val files = collectAudioFiles(dir)
+        if (files.isEmpty()) throw FileNotFoundException("No playable audio files in $path")
+        val meta = readBookMetadata(dir, files)
+        MediaManifest(variant, meta.tracks, meta.chapters, System.currentTimeMillis(), null)
+    }
+
+    suspend fun scanAndImport(
+        repository: AudiobookRepository,
+        managedFolderPaths: Set<String>,
+    ): Int = withContext(Dispatchers.IO) {
+        storageFolder.refreshState()
+        val root = storageFolder.currentRoot()
+        if (!root.isDirectory) return@withContext 0
+        indexStore.ensureLoaded()
+
+        val managedCanonical = managedFolderPaths.mapNotNull { runCatching { File(it).canonicalPath }.getOrNull() }.toSet()
+        val candidateDirs = root.listFiles()?.filter { it.isDirectory }?.sortedWith(compareBy(NaturalAudioOrder) { it.name }).orEmpty()
+
+        var imported = 0
+        for (dir in candidateDirs) {
+            val canon = runCatching { dir.canonicalPath }.getOrNull() ?: dir.absolutePath
+            if (canon in managedCanonical) continue
+            val files = collectAudioFiles(dir)
+            if (files.isEmpty()) continue
+            val key = sha1(canon)
+            val variantId = VariantId("$SOURCE_ID:$key")
+            indexStore.update { it + (key to canon) }
+            if (repository.localBook(variantId) != null) continue
+
+            val meta = readBookMetadata(dir, files)
+            val totalSec = meta.tracks.sumOf { it.durationMs ?: 0L }.takeIf { it > 0L }?.div(1000L)
+            val details = SourceBookDetails(
+                book = SourceBook(
+                    ref = SourceBookRef(id, key),
+                    title = meta.title,
+                    authors = meta.authors,
+                    narrators = meta.narrators,
+                    coverUrl = meta.coverUrl,
+                    durationSec = totalSec,
+                ),
+                description = "Imported from ${dir.absolutePath}",
+                chapterDurationsSec = meta.chapters.map { it.durationMs?.div(1000L) },
+            )
+            val opened = repository.saveOpened(this@SharedFolderSource, details)
+            repository.setInLibrary(opened.workId, true)
+            imported++
+        }
+        imported
+    }
+
+    private fun collectAudioFiles(dir: File): List<File> =
+        dir.walkTopDown()
+            .filter { it.isFile && !it.name.endsWith(".part", ignoreCase = true) && TorrentFiles.isAudio(it.name) && it.length() > 0L }
+            .sortedWith(compareBy(NaturalAudioOrder) { it.relativeTo(dir).path })
+            .toList()
+
+    private data class FolderBookMeta(
+        val title: String,
+        val authors: List<String>,
+        val narrators: List<String>,
+        val coverUrl: String?,
+        val tracks: List<AudioTrack>,
+        val chapters: List<Chapter>,
+    )
+
+    private fun readBookMetadata(dir: File, files: List<File>): FolderBookMeta {
+        val tracks = ArrayList<AudioTrack>(files.size)
+        val chapters = ArrayList<Chapter>(files.size)
+        var albumTitle: String? = null
+        var authorTag: String? = null
+        var startMs: Long? = 0L
+
+        for ((idx, file) in files.withIndex()) {
+            var durMs: Long? = null
+            var trackTitle: String? = null
+            val mmr = MediaMetadataRetriever()
+            try {
+                mmr.setDataSource(file.absolutePath)
+                durMs = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.takeIf { it > 0L }
+                trackTitle = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE)?.trim()?.takeIf { it.isNotEmpty() }
+                if (albumTitle == null) {
+                    albumTitle = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)?.trim()?.takeIf { it.isNotEmpty() }
+                }
+                if (authorTag == null) {
+                    authorTag = (mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
+                        ?: mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST))
+                        ?.trim()?.takeIf { it.isNotEmpty() }
+                }
+            } catch (_: Exception) {
+            } finally {
+                runCatching { mmr.release() }
+            }
+
+            tracks += AudioTrack(
+                index = idx,
+                url = Uri.fromFile(file).toString(),
+                mimeType = TorrentFiles.mimeOf(file.name),
+                durationMs = durMs,
+                sizeBytes = file.length(),
+            )
+            val label = trackTitle ?: file.nameWithoutExtension
+            val currentStart = startMs ?: 0L
+            chapters += Chapter(idx, label, currentStart, durMs)
+            startMs = if (startMs != null && durMs != null) currentStart + durMs else null
+        }
+
+        val coverFile = dir.listFiles()?.firstOrNull {
+            it.isFile && it.name.lowercase() in COVER_FILE_NAMES
+        }
+        return FolderBookMeta(
+            title = albumTitle ?: dir.name,
+            authors = listOfNotNull(authorTag),
+            narrators = emptyList(),
+            coverUrl = coverFile?.let { Uri.fromFile(it).toString() },
+            tracks = tracks,
+            chapters = chapters,
+        )
+    }
+
+    private fun sha1(input: String): String =
+        MessageDigest.getInstance("SHA-1")
+            .digest(input.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+
+    companion object {
+        const val SOURCE_ID = "shared-dir"
+        private val COVER_FILE_NAMES = setOf("cover.jpg", "cover.jpeg", "cover.png", "folder.jpg", "folder.png")
+    }
+}

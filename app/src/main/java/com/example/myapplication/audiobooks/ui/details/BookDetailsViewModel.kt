@@ -9,6 +9,8 @@ import com.example.myapplication.audiobooks.domain.enrichment.BookWorkInfo
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.util.UnstableApi
+import com.example.myapplication.audiobooks.data.AudiobookMarker
+import com.example.myapplication.audiobooks.data.AudiobookMarkerStore
 import com.example.myapplication.audiobooks.data.AudiobookRepository
 import com.example.myapplication.audiobooks.data.AudiobookRepository.Companion.normalize
 import com.example.myapplication.audiobooks.data.BookCoverManager
@@ -28,6 +30,7 @@ import com.example.myapplication.audiobooks.domain.source.SourceBook
 import com.example.myapplication.audiobooks.domain.source.SourceBookDetails
 import com.example.myapplication.audiobooks.domain.source.SourceBookRef
 import com.example.myapplication.audiobooks.domain.source.SourceResult
+import com.example.myapplication.audiobooks.integration.NocturneBridgePrefs
 import com.example.myapplication.audiobooks.playback.AudiobookDownloadManager
 import com.example.myapplication.audiobooks.playback.AudiobookLauncher
 import com.example.myapplication.audiobooks.playback.BookDownloadState
@@ -68,6 +71,8 @@ class BookDetailsViewModel(
     /** Манифест своей папки: из него берутся главы и их длины. */
     private val resolver: ManifestResolver? = null,
     private val downloadManager: AudiobookDownloadManager? = null,
+    private val nocturnePrefs: NocturneBridgePrefs? = null,
+    private val markerStore: AudiobookMarkerStore? = null,
     private val language: suspend () -> AppLanguage = { AppLanguage.EN },
 ) : ViewModel() {
 
@@ -78,6 +83,13 @@ class BookDetailsViewModel(
         .map { it.opened?.workId }
         .flatMapLatest { id -> id?.let(repository::isFavorite) ?: flowOf(false) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), false)
+
+    val bookmarks: StateFlow<List<AudiobookMarker>> = _state
+        .map { it.opened?.narrationId?.value }
+        .flatMapLatest { id ->
+            if (id != null && markerStore != null) markerStore.markers(id) else flowOf(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val downloadState: StateFlow<BookDownloadState> = _state
         .map { it.opened?.variantId?.value ?: "${it.source}:${it.key}" }
@@ -131,6 +143,17 @@ class BookDetailsViewModel(
             repository.markFinished(opened, finished, total)
             val progress = repository.progress(opened.narrationId)
             _state.update { it.copy(progress = progress) }
+            if (finished) {
+                nocturnePrefs?.notifyNocturneBookFinished(
+                    workId = opened.workId.value,
+                    variantId = opened.variantId.value,
+                    title = s.details?.book?.title.orEmpty(),
+                    authors = s.details?.book?.authors.orEmpty(),
+                )
+                if (nocturnePrefs?.isAutoDeleteOnFinish() == true) {
+                    downloadManager?.deleteDownload(opened.variantId)
+                }
+            }
             notice(if (finished) BookNoticeKind.ListenedMarked else BookNoticeKind.ListenedCleared)
         }
     }
@@ -139,8 +162,8 @@ class BookDetailsViewModel(
     fun rejectSource() {
         val s = _state.value
         val opened = s.opened ?: return
-        // У своей папки сайта нет — отвергать нечего.
-        if (s.source == LOCAL_SOURCE_ID) return
+        // Local and shared-dir folders have no remote source to reject.
+        if (s.source == LOCAL_SOURCE_ID || s.source == com.example.myapplication.audiobooks.data.local.SharedFolderSource.SOURCE_ID) return
         val source = sources.firstOrNull { it.id.value == s.source } ?: return
         viewModelScope.launch {
             repository.markVariant(opened.variantId, false)
@@ -218,17 +241,17 @@ class BookDetailsViewModel(
 
     fun retry() = _state.value.let { load(it.source, it.key) }
 
-    fun listen(fromChapter: Int? = null) {
+    fun listen(fromChapter: Int? = null, startGlobalMs: Long? = null) {
         val details = _state.value.details ?: return
         val opened = _state.value.opened
         _state.update { it.copy(launching = true, launchFailed = false) }
         viewModelScope.launch {
             opened?.let { runSuspendCatching { repository.setInLibrary(it.workId, true) } }
             val result = if (details.book.ref.source.value == LOCAL_SOURCE_ID) {
-                opened?.let { launcher.playLocal(it, startChapter = fromChapter) }
+                opened?.let { launcher.playLocal(it, startChapter = fromChapter, startGlobalMs = startGlobalMs) }
                     ?: AudiobookLauncher.Result.Unavailable
             } else {
-                launcher.play(details.book, startChapter = fromChapter)
+                launcher.play(details.book, startChapter = fromChapter, startGlobalMs = startGlobalMs)
             }
             _state.update { it.copy(launching = false, launchFailed = result != AudiobookLauncher.Result.Started) }
         }
@@ -237,6 +260,19 @@ class BookDetailsViewModel(
     fun startDownload() {
         val opened = _state.value.opened ?: return
         downloadManager?.startDownload(opened.variantId, opened.workId)
+    }
+
+    fun pinFullBook() {
+        val opened = _state.value.opened ?: return
+        downloadManager?.pinFullBook(opened.variantId, opened.workId)
+    }
+
+    fun updateBookmarkNote(markerId: String, note: String?) {
+        viewModelScope.launch { markerStore?.updateNote(markerId, note) }
+    }
+
+    fun deleteBookmark(marker: AudiobookMarker) {
+        viewModelScope.launch { markerStore?.remove(marker) }
     }
 
     fun pauseDownload() {

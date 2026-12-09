@@ -13,6 +13,8 @@ import com.example.myapplication.audiobooks.data.ContinueItem
 import com.example.myapplication.audiobooks.data.LibraryBook
 import com.example.myapplication.audiobooks.data.OpenedBook
 import com.example.myapplication.audiobooks.data.local.LocalLibraryImporter
+import com.example.myapplication.audiobooks.data.local.SharedFolderSource
+import com.example.myapplication.audiobooks.playback.AudiobookDownloadManager
 import com.example.myapplication.audiobooks.playback.AudiobookLauncher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -30,11 +32,32 @@ class BooksHomeViewModel(
     private val launcher: AudiobookLauncher,
     private val importer: LocalLibraryImporter,
     private val adder: com.example.myapplication.audiobooks.data.BookSearchAdder,
+    private val sharedFolderSource: SharedFolderSource? = null,
+    private val downloadManager: AudiobookDownloadManager? = null,
 ) : ViewModel() {
 
+    private val _scanningShared = MutableStateFlow(false)
+    val scanningShared: StateFlow<Boolean> = _scanningShared.asStateFlow()
+
     init {
-        // Книги из каталога, добавленные без озвучки: пока раздел открыт, ищем им озвучку у источников.
         viewModelScope.launch { runSuspendCatching { adder.attachPending() } }
+        viewModelScope.launch { scanSharedFolder() }
+    }
+
+    fun scanSharedFolder() {
+        val scanner = sharedFolderSource ?: return
+        if (_scanningShared.value) return
+        _scanningShared.value = true
+        viewModelScope.launch {
+            try {
+                runSuspendCatching {
+                    val managed = downloadManager?.trackedLocalPaths().orEmpty()
+                    scanner.scanAndImport(repository, managed)
+                }
+            } finally {
+                _scanningShared.value = false
+            }
+        }
     }
 
     /**

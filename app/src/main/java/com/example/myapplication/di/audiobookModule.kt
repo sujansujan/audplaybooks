@@ -22,6 +22,7 @@ import com.example.myapplication.data.local.AppLanguagePrefs
 import com.example.myapplication.audiobooks.data.local.AudiobookStorageFolder
 import com.example.myapplication.audiobooks.data.local.LocalFolderSource
 import com.example.myapplication.audiobooks.data.local.LocalLibraryImporter
+import com.example.myapplication.audiobooks.data.local.SharedFolderSource
 import com.example.myapplication.audiobooks.data.remote.InternetArchiveSource
 import com.example.myapplication.audiobooks.data.remote.IpaudioWpSource
 import com.example.myapplication.audiobooks.data.remote.RealAudiobooksSource
@@ -62,6 +63,7 @@ val audiobookModule = module {
     single { AudiobookFeatureGate(enabled = BuildConfig.AUDIOBOOKS_ENABLED) }
     single { LocalFolderSource(get()) }
     single { AudiobookStorageFolder(androidContext()) }
+    single { SharedFolderSource(androidContext(), get()) }
     single {
         val ctx = androidContext()
         TorrentEngine(ctx, isWifi = { NetworkState.isUnmeteredWifi(ctx) }, storageFolder = get())
@@ -74,16 +76,18 @@ val audiobookModule = module {
     single(named(AUDIOBOOK_SOURCES)) {
         val http = get<OkHttpClient>()
         val releases = get<TorrentReleaseCache>()
+        val nocturnePrefs = get<NocturneBridgePrefs>()
         buildList<AudiobookSource> {
             // AudioBookBay is #1 priority; if it fails or has no match, fallback to other English sources.
             if (TorrentEngine.isSupported) {
-                add(AudioBookBaySource(abbSite(http), get<TorrentEngine>(), releases))
+                add(AudioBookBaySource(abbSite(http), get<TorrentEngine>(), releases, baseUrls = { nocturnePrefs.activeAbbMirrors() }))
                 add(get<MagnetTorrentSource>())
                 add(PirateBaySource(site(http), get<TorrentEngine>(), releases))
             }
             add(RealAudiobooksSource(site(http)))
             IpaudioWpSource.SITES.forEach { (id, name, base) -> add(IpaudioWpSource(site(http), id, name, base)) }
             add(InternetArchiveSource(site(http)))
+            add(get<SharedFolderSource>())
         }.map { OffMainSource(it) }
     }
 
@@ -183,7 +187,7 @@ val audiobookModule = module {
         )
     }
 
-    viewModel { BooksHomeViewModel(get(), get(), get(), get(), get()) }
+    viewModel { BooksHomeViewModel(get(), get(), get(), get(), get(), sharedFolderSource = get(), downloadManager = get()) }
     viewModel { (source: String, key: String, title: String) ->
         BookDetailsViewModel(
             source,
@@ -198,6 +202,8 @@ val audiobookModule = module {
             covers = get(),
             resolver = get(),
             downloadManager = get(),
+            nocturnePrefs = get(),
+            markerStore = get(),
             language = { com.example.myapplication.network.AppLanguage.EN },
         )
     }

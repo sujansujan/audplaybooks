@@ -18,10 +18,12 @@ object AudiobookSessionCommands {
     /** Растёт с каждым переходом: приложение показывает каждое сообщение один раз. */
     const val SOURCE_NOTICE_SEQ = "source_notice_seq"
     const val VOICE_BOOST = "voice_boost"
+    const val SHAKE_TO_EXTEND = "shake_to_extend"
     val setSleepTimer = SessionCommand("vetro.audiobook.SET_SLEEP_TIMER", Bundle.EMPTY)
     val cancelSleepTimer = SessionCommand("vetro.audiobook.CANCEL_SLEEP_TIMER", Bundle.EMPTY)
     val setSkipSilence = SessionCommand("vetro.audiobook.SET_SKIP_SILENCE", Bundle.EMPTY)
     val setVoiceBoost = SessionCommand("vetro.audiobook.SET_VOICE_BOOST", Bundle.EMPTY)
+    val setShakeToExtend = SessionCommand("vetro.audiobook.SET_SHAKE_TO_EXTEND", Bundle.EMPTY)
     val cycleSpeed = SessionCommand("vetro.audiobook.CYCLE_SPEED", Bundle.EMPTY)
     val toggleFavorite = SessionCommand("vetro.audiobook.TOGGLE_FAVORITE", Bundle.EMPTY)
 }

@@ -14,7 +14,9 @@ import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -29,6 +31,7 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -37,6 +40,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -48,6 +53,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.util.UnstableApi
 import com.example.myapplication.audiobooks.integration.NocturneAutoDownloadService
 import com.example.myapplication.audiobooks.integration.NocturneBridgePrefs
+import com.example.myapplication.audiobooks.integration.NocturnePendingFlushWorker
 import com.example.myapplication.audiobooks.playback.AudiobookDownloadManager
 import com.example.myapplication.audiobooks.playback.DownloadStatus
 import com.example.myapplication.audiobooks.playback.NetworkState
@@ -56,6 +62,7 @@ import com.example.myapplication.audiobooks.ui.AudiobookPlayerState
 import com.example.myapplication.audiobooks.ui.AudiobookSettingsSheet
 import com.example.myapplication.audiobooks.ui.BookSearchOverlay
 import com.example.myapplication.audiobooks.ui.DownloadsScreen
+import com.example.myapplication.audiobooks.ui.MiniPlayerClearance
 import com.example.myapplication.audiobooks.ui.details.BookDetailsScreen
 import com.example.myapplication.data.local.AppTheme
 import com.example.myapplication.data.local.AppThemePrefs
@@ -191,7 +198,14 @@ class MainActivity : FragmentActivity() {
                             contentColor = MaterialTheme.colorScheme.onBackground,
                         ) {
                             Box(Modifier.fillMaxSize()) {
-                                val bottomInset = if (playerState.book != null) 96.dp else 12.dp
+                                val bottomInset = if (playerState.book != null) 88.dp else 16.dp
+                                val density = LocalDensity.current
+                                val navBottomPx = WindowInsets.navigationBars.getBottom(density)
+                                val showBottomBar = bookStack.isEmpty()
+                                DisposableEffect(showBottomBar) {
+                                    if (!showBottomBar) MiniPlayerClearance.clear("main_nav")
+                                    onDispose { MiniPlayerClearance.clear("main_nav") }
+                                }
 
                                 Column(Modifier.fillMaxSize()) {
                                     Box(Modifier.weight(1f)) {
@@ -229,10 +243,14 @@ class MainActivity : FragmentActivity() {
                                         }
                                     }
 
-                                    if (bookStack.isEmpty()) {
+                                    if (showBottomBar) {
                                         NavigationBar(
                                             containerColor = if (useDarkTheme) DraculaBackgroundDeep else AlucardBackgroundDeep,
                                             tonalElevation = 0.dp,
+                                            modifier = Modifier.onSizeChanged { size ->
+                                                val barOnlyPx = (size.height - navBottomPx).coerceAtLeast(0)
+                                                MiniPlayerClearance.set("main_nav", with(density) { barOnlyPx.toDp() })
+                                            },
                                         ) {
                                             val primary = MaterialTheme.colorScheme.primary
                                             val onPrimary = MaterialTheme.colorScheme.onPrimary
@@ -332,8 +350,12 @@ class MainActivity : FragmentActivity() {
         super.onResume()
         lifecycleScope.launch {
             nocturnePrefs.refreshPendingCount()
-            if (nocturnePrefs.pendingCount.value > 0 && NetworkState.isUnmeteredWifi(this@MainActivity)) {
-                NocturneAutoDownloadService.flushPending(this@MainActivity)
+            if (nocturnePrefs.pendingCount.value > 0) {
+                if (NetworkState.isUnmeteredWifi(this@MainActivity)) {
+                    NocturneAutoDownloadService.flushPending(this@MainActivity)
+                } else {
+                    NocturnePendingFlushWorker.scheduleOnWifi(this@MainActivity)
+                }
             }
         }
     }

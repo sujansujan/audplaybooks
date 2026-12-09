@@ -107,7 +107,7 @@ UPDATE audiobook_work SET in_library = :inLibrary WHERE work_id = :workId;
 -- Библиотека пользователя: свои книги и избранное. К каждой — озвучка (выбранная или первая)
 -- и её лучший вариант: закреплённый пользователем, затем доступный.
 libraryWorks:
-SELECT w.work_id, w.title, w.authors_json, w.cover_url, w.is_favorite, w.in_library, w.updated_at,
+SELECT w.work_id, w.title, w.authors_json, w.cover_url, w.series_title, w.is_favorite, w.in_library, w.updated_at,
        n.narration_id, n.narrators_json, n.duration_ms,
        v.variant_id, v.source_id, v.source_url
 FROM audiobook_work w
@@ -225,6 +225,9 @@ SELECT * FROM audiobook_bookmark WHERE narration_id = ? ORDER BY global_ms;
 
 deleteBookmark:
 DELETE FROM audiobook_bookmark WHERE id = ?;
+
+updateBookmarkNote:
+UPDATE audiobook_bookmark SET note = :note WHERE id = :id;
 
 insertListenSession:
 INSERT INTO audiobook_listen_session(id, narration_id, started_at, listened_ms, book_ms, device_offline)

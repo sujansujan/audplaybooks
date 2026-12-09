@@ -29,6 +29,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -59,7 +61,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
+import com.example.myapplication.audiobooks.data.AudiobookRepository
 import com.example.myapplication.audiobooks.data.local.AudiobookStorageFolder
+import com.example.myapplication.audiobooks.data.local.SharedFolderSource
 import com.example.myapplication.audiobooks.integration.NocturneAutoDownloadService
 import com.example.myapplication.audiobooks.integration.NocturneBridgePrefs
 import com.example.myapplication.audiobooks.playback.AudiobookDownloadManager
@@ -91,13 +95,21 @@ fun AudiobookSettingsSheet(
     val settings: DataStore<Preferences> = koinInject(named("settings"))
     val downloadManager: AudiobookDownloadManager = koinInject()
     val storageFolder: AudiobookStorageFolder = koinInject()
+    val sharedFolderSource: SharedFolderSource = koinInject()
+    val repository: AudiobookRepository = koinInject()
     val nocturnePrefs: NocturneBridgePrefs = koinInject()
     val folderPath by storageFolder.folderPath.collectAsStateWithLifecycle()
     val isShared by storageFolder.isSharedAccessible.collectAsStateWithLifecycle()
     val autoDownload by nocturnePrefs.autoDownloadEnabled.collectAsStateWithLifecycle()
     val wifiOnly by nocturnePrefs.wifiOnly.collectAsStateWithLifecycle()
+    val syncFinished by nocturnePrefs.syncFinishedToNocturne.collectAsStateWithLifecycle()
+    val autoDelete by nocturnePrefs.autoDeleteOnFinish.collectAsStateWithLifecycle()
+    val customMirror by nocturnePrefs.customAbbMirror.collectAsStateWithLifecycle()
+    val syncedMirror by nocturnePrefs.syncedAbbMirror.collectAsStateWithLifecycle()
     val pendingCount by nocturnePrefs.pendingCount.collectAsStateWithLifecycle()
     val lastEvent by nocturnePrefs.lastEvent.collectAsStateWithLifecycle()
+    var mirrorDraft by remember(customMirror) { mutableStateOf(customMirror) }
+    var scanningFolder by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val isDark = isAppInDarkTheme()
@@ -247,6 +259,11 @@ fun AudiobookSettingsSheet(
                     enabled = autoDownload,
                     onCheckedChange = { nocturnePrefs.setWifiOnly(it) },
                 )
+                SettingToggleRow(
+                    title = "Sync finished books back to NocturneTXT",
+                    checked = syncFinished,
+                    onCheckedChange = { nocturnePrefs.setSyncFinishedToNocturne(it) },
+                )
                 if (pendingCount > 0) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -282,6 +299,68 @@ fun AudiobookSettingsSheet(
                         fontSize = 12.sp,
                         lineHeight = 17.sp,
                     )
+                }
+            }
+
+            // AudioBookBay Mirror
+            SectionCard(isDark) {
+                Text(
+                    text = "AudioBookBay Mirror",
+                    fontFamily = SnProFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    color = ink,
+                    modifier = Modifier.semantics { heading() },
+                )
+                Text(
+                    text = "Active order: ${nocturnePrefs.activeAbbMirrors().joinToString(" → ")}" +
+                        (syncedMirror.takeIf { it.isNotBlank() }?.let { "\nSynced from NocturneTXT: $it" } ?: ""),
+                    color = muted,
+                    fontFamily = SnProFamily,
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                )
+                OutlinedTextField(
+                    value = mirrorDraft,
+                    onValueChange = { mirrorDraft = it },
+                    singleLine = true,
+                    placeholder = { Text("https://audiobookbay.lu", fontSize = 14.sp) },
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = primary,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Button(
+                        onClick = {
+                            val saved = nocturnePrefs.setCustomAbbMirror(mirrorDraft)
+                            mirrorDraft = saved
+                            MiniNotif.show(context, if (saved.isBlank()) "Mirror cleared (Auto)" else "Saved ABB mirror: $saved")
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = primary, contentColor = onPrimary),
+                        shape = CircleShape,
+                        modifier = Modifier.defaultMinSize(minHeight = 44.dp),
+                    ) {
+                        Text("Save Mirror", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            nocturnePrefs.setCustomAbbMirror("")
+                            mirrorDraft = ""
+                            MiniNotif.show(context, "ABB mirror reset to Auto (.lu → .is → .li)")
+                        },
+                        shape = CircleShape,
+                        border = outlineBorder,
+                        colors = outlinedColors,
+                        modifier = Modifier.defaultMinSize(minHeight = 44.dp),
+                    ) {
+                        Text("Reset to Auto", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    }
                 }
             }
 
@@ -357,6 +436,29 @@ fun AudiobookSettingsSheet(
                     ) {
                         Text("Reset", fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     }
+                    OutlinedButton(
+                        enabled = !scanningFolder,
+                        onClick = {
+                            scanningFolder = true
+                            scope.launch {
+                                val count = runCatching {
+                                    sharedFolderSource.scanAndImport(repository, downloadManager.trackedLocalPaths())
+                                }.getOrDefault(0)
+                                scanningFolder = false
+                                totalBytes = downloadManager.totalStorageBytes()
+                                MiniNotif.show(
+                                    context,
+                                    if (count > 0) "Imported $count new audiobook(s)" else "Folder is up to date",
+                                )
+                            }
+                        },
+                        shape = CircleShape,
+                        border = outlineBorder,
+                        colors = outlinedColors,
+                        modifier = Modifier.defaultMinSize(minHeight = 44.dp),
+                    ) {
+                        Text(if (scanningFolder) "Scanning…" else "Scan Now", fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    }
                 }
             }
 
@@ -376,6 +478,11 @@ fun AudiobookSettingsSheet(
                     fontFamily = SnProFamily,
                     fontSize = 13.sp,
                     lineHeight = 19.sp,
+                )
+                SettingToggleRow(
+                    title = "Auto-delete files after finishing",
+                    checked = autoDelete,
+                    onCheckedChange = { nocturnePrefs.setAutoDeleteOnFinish(it) },
                 )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

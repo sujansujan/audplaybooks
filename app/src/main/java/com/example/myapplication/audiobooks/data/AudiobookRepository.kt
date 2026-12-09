@@ -311,6 +311,7 @@ class AudiobookRepository(
                     durationMs = r.duration_ms,
                     local = r.source_id == LOCAL_SOURCE_ID,
                     own = r.in_library == 1L,
+                    seriesTitle = r.series_title,
                 )
             }
         }
@@ -585,6 +586,7 @@ data class LibraryBook(
     val local: Boolean,
     /** Добавлена пользователем сам (не просто избранное): с первой такой книгой дом — это библиотека. */
     val own: Boolean,
+    val seriesTitle: String? = null,
 )
 
 /** Своя книга, как она лежит в БД. */

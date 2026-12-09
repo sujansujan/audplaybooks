@@ -129,7 +129,12 @@ class AudiobookLauncher(
      * Книга библиотеки из своей папки: манифест — через общий резолвер (он умеет локальные папки),
      * название, автор и обложка — из базы. Страницы у источника у неё нет, поэтому сразу играем.
      */
-    suspend fun playLocal(opened: OpenedBook, expand: Boolean = true, startChapter: Int? = null): Result {
+    suspend fun playLocal(
+        opened: OpenedBook,
+        expand: Boolean = true,
+        startChapter: Int? = null,
+        startGlobalMs: Long? = null,
+    ): Result {
         val manifest = runSuspendCatching { resolver.manifest(opened.variantId) }.getOrElse { return Result.Unavailable }
         val meta = repository.bookOf(opened.narrationId)
         return runSuspendCatching {
@@ -137,7 +142,7 @@ class AudiobookLauncher(
                 opened, manifest,
                 meta?.title.orEmpty(), meta?.authors.orEmpty().joinToString(", "),
                 meta?.narrators.orEmpty().joinToString(", "), meta?.coverUrl,
-                null, null, startChapter,
+                null, startGlobalMs, startChapter,
             )
             if (expand) playerState.requestExpand()
             Result.Started
@@ -167,7 +172,9 @@ class AudiobookLauncher(
             ?: startFraction?.let { f -> timeline?.totalMs?.let { (it * f).toLong() } }
         // Глава без разметки на шкале (длины неизвестны) — просто начало её трека.
         val (index, offset) = startGlobal?.let { timeline?.toTrack(it) } ?: ((chapterIndex ?: 0).coerceAtMost(manifest.tracks.lastIndex) to 0L)
-        if (!book.variantId.value.startsWith("local:")) {
+        val isLocalOnly = book.variantId.value.startsWith("local:") ||
+            book.variantId.value.startsWith("${com.example.myapplication.audiobooks.data.local.SharedFolderSource.SOURCE_ID}:")
+        if (!isLocalOnly) {
             downloadManager?.startDownload(book.variantId, book.workId, pinFullBook = false)
         }
         val token = SessionToken(context, ComponentName(context, AudiobookPlaybackService::class.java))

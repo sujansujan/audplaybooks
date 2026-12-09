@@ -62,6 +62,7 @@ class AudioBookBaySource(
     web: SourceHttp,
     engine: TorrentEngine,
     private val releaseCache: TorrentReleaseCache? = null,
+    private val baseUrls: () -> List<String> = { DEFAULT_MIRRORS },
 ) : TorrentAudiobookSource(web, engine) {
     override val id = SourceId("audiobookbay")
     override val displayName = "AudioBookBay"
@@ -71,7 +72,7 @@ class AudioBookBaySource(
     override suspend fun search(query: String, page: Int): SourceResult<List<SourceBook>> {
         val q = URLEncoder.encode(query.trim().lowercase(), "UTF-8")
         val path = if (page > 0) "/page/${page + 1}/?s=$q&tt=1" else "/?s=$q&tt=1"
-        return web.get(BASE + path).mapOk { AudioBookBayParser.parseSearch(it, id) }
+        return getWithFallback(path).mapOk { (base, html) -> AudioBookBayParser.parseSearch(html, id, base) }
     }
 
     override suspend fun details(ref: SourceBookRef): SourceResult<SourceBookDetails> = topic(ref.key).mapOk { it.details }
@@ -88,8 +89,8 @@ class AudioBookBaySource(
     }
 
     private suspend fun topic(key: String): SourceResult<AudioBookBayParser.Topic> =
-        web.get("$BASE/abss/$key/").parseOk { html ->
-            val parsed = AudioBookBayParser.parseTopic(html, id, key) ?: return@parseOk SourceResult.Failed(FailureKind.PARSE)
+        getWithFallback("/abss/$key/").parseOk { (base, html) ->
+            val parsed = AudioBookBayParser.parseTopic(html, id, key, base) ?: return@parseOk SourceResult.Failed(FailureKind.PARSE)
             parsed.hash?.let { hash ->
                 val trackers = (parsed.trackers + PirateBayParser.TRACKERS).distinct()
                 releaseCache?.put(id, key, TorrentRelease(TorrentLink.magnet(hash, parsed.details.book.title, trackers), parsed.kbps))
@@ -97,8 +98,26 @@ class AudioBookBaySource(
             SourceResult.Ok(parsed)
         }
 
+    private suspend fun getWithFallback(path: String): SourceResult<Pair<String, String>> {
+        var lastFailure: SourceResult<Pair<String, String>> = SourceResult.Failed(FailureKind.NETWORK)
+        for (rawBase in baseUrls().ifEmpty { DEFAULT_MIRRORS }) {
+            val base = rawBase.trim().trimEnd('/')
+            when (val res = web.get("$base$path")) {
+                is SourceResult.Ok -> return SourceResult.Ok(base to res.value)
+                is SourceResult.Restricted -> return res
+                is SourceResult.Failed -> lastFailure = res
+            }
+        }
+        return lastFailure
+    }
+
     companion object {
         const val BASE = "https://audiobookbay.lu"
+        val DEFAULT_MIRRORS = listOf(
+            "https://audiobookbay.lu",
+            "https://audiobookbay.is",
+            "https://audiobookbay.li",
+        )
     }
 }
 
@@ -107,8 +126,8 @@ internal object AudioBookBayParser {
 
     fun keyOf(href: String): String? = Regex("""/abss/([^/?#]+)/?""").find(href)?.groupValues?.get(1)
 
-    fun parseSearch(html: String, source: SourceId): List<SourceBook> =
-        Jsoup.parse(html, AudioBookBaySource.BASE).select("div.post").mapNotNull { post ->
+    fun parseSearch(html: String, source: SourceId, baseUrl: String = AudioBookBaySource.BASE): List<SourceBook> =
+        Jsoup.parse(html, baseUrl).select("div.post").mapNotNull { post ->
             val link = post.selectFirst(".postTitle a[href]") ?: return@mapNotNull null
             val key = keyOf(link.attr("href")) ?: return@mapNotNull null
             val infoText = post.selectFirst(".postInfo")?.text().orEmpty()
@@ -128,8 +147,8 @@ internal object AudioBookBayParser {
             )
         }
 
-    fun parseTopic(html: String, source: SourceId, key: String): Topic? {
-        val doc = Jsoup.parse(html, AudioBookBaySource.BASE)
+    fun parseTopic(html: String, source: SourceId, key: String, baseUrl: String = AudioBookBaySource.BASE): Topic? {
+        val doc = Jsoup.parse(html, baseUrl)
         val heading = doc.selectFirst(".postTitle h1, h1")?.text()?.trim() ?: return null
         val (title, authorFromTitle) = SiteText.splitTitleAuthor(heading)
         val rows = doc.select("table.torrent_info tr, tr").mapNotNull { tr ->

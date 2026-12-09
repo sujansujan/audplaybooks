@@ -277,7 +277,19 @@ internal fun ColumnScope.SleepTimerSheetContent(
             }
         }
     }
-    Spacer(Modifier.height(18.dp))
+    Spacer(Modifier.height(14.dp))
+    SettingRow(
+        title = "Shake to extend (+10 min)",
+        checked = state.shakeToExtend,
+        onChange = { checked ->
+            state.shakeToExtend = checked
+            controller.sendCustomCommand(
+                AudiobookSessionCommands.setShakeToExtend,
+                Bundle().apply { putBoolean(AudiobookSessionCommands.SHAKE_TO_EXTEND, checked) },
+            )
+        },
+    )
+    Spacer(Modifier.height(14.dp))
     PrimaryCapsule(strings.start) {
         start(controller, minutes)
         onDismiss()

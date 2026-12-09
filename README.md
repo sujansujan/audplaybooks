@@ -15,15 +15,17 @@ The original MIT copyright notice and permission notice are preserved in [LICENS
 
 ## NocturneTXT Integration (`com.plaintext.audible`)
 
-- **Auto-Download Bridge (`NocturneBridgeReceiver` + `NocturneAutoDownloadService`):** When [NocturneTXT](https://github.com/sujansujan/NocturneTXT) discovers an AudioBookBay magnet link for a tracked Audible release, it broadcasts `com.sujansujan.audplaybooks.ACTION_AUTO_DOWNLOAD_MAGNET` with clean Audible metadata (title, author, narrator, cover art).
-- **Ready Offline Automatically:** AudPlayBooks resolves torrent metadata via DHT/trackers, saves the book with Audible metadata into your library, sequentially downloads the full book into `<SelectedFolder>/<Book Title>/`, and posts a clickable **Ready to Play** notification (with a configurable **Wi-Fi only** queue and **Auto-download** toggle in Settings).
+- **Auto-Download Bridge (`NocturneBridgeReceiver` + `NocturneAutoDownloadService` + `NocturnePendingFlushWorker`):** When [NocturneTXT](https://github.com/sujansujan/NocturneTXT) discovers an AudioBookBay magnet link for a tracked Audible release, it broadcasts `com.sujansujan.audplaybooks.ACTION_AUTO_DOWNLOAD_MAGNET` with clean Audible metadata (title, author, narrator, cover art) and active ABB mirror.
+- **Background Wi-Fi Auto-Flush & Two-Way Sync:** Queued magnets flush automatically as soon as unmetered Wi-Fi returns via `WorkManager`, and finishing a book (or marking it listened) notifies NocturneTXT (`com.plaintext.audible.ACTION_EXTERNAL_MARK_READ`) to mark the release as read automatically (plus optional auto-delete of finished files).
+- **Custom AudioBookBay Mirrors & Fallback:** Configurable primary ABB mirror in Settings (or synced from NocturneTXT) with automatic fallback across `audiobookbay.lu`, `audiobookbay.is`, and `audiobookbay.li`.
 - **Magnet Links:** Also handles `magnet:` `ACTION_VIEW` intents directly.
 
 ## Audiobook Sources
 
 - **Priority torrent & web sources (English-only, zero self-hosted servers):** `AudioBookBay` (#1 priority, explicit search only) + **Direct Magnet / Info-Hash paste** via `libtorrent4j` (`MagnetTorrentSource`), with automatic fallback to `PirateBay`, `RealAudiobooks`, `ipaudio` sites, and `Internet Archive` (LibriVox).
 - **Local shared folder (`AudiobookStorageFolder`):** Choose any local folder on the device (default `/storage/emulated/0/Audiobooks/AudPlayBooks` when All-Files Access is granted) so downloaded books are real playable files usable by any other audiobook or file app.
-- **Local device folders:** Storage Access Framework (`content://`) audio folders (`.mp3`, `.m4b`, `.m4a`, etc.).
+- **Shared folder auto-scanner (`SharedFolderSource`):** External audiobook folders dropped into `<SelectedFolder>` are automatically discovered, indexed offline, and playable alongside downloaded books.
+- **Docked Mini-Player, Library Filtering & Bookmarks:** Docked Dracula/Alucard mini-player bar above bottom navigation, instant library search/sort/series grouping, dedicated Bookmarks tab with note editing and timestamp jump, download ETA + cellular buffer/full-book badges with one-tap **Pin Full Book**, and shake-to-extend (+10 min) on the sleep timer.
 
 ## Unified Sequential Download & Instant Streaming
 

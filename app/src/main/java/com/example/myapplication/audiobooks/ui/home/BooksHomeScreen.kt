@@ -37,7 +37,6 @@ import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -46,7 +45,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -85,9 +83,11 @@ import com.example.myapplication.audiobooks.playback.BookDownloadState
 import com.example.myapplication.audiobooks.playback.DownloadStatus
 import com.example.myapplication.network.AppLanguage
 import com.example.myapplication.ui.shared.mininotif.MiniNotif
+import com.example.myapplication.ui.shared.theme.AppAlertDialog
 import com.example.myapplication.ui.shared.theme.IosDesign
 import com.example.myapplication.ui.shared.theme.SnProFamily
 import com.example.myapplication.ui.shared.theme.appSuccess
+import com.example.myapplication.ui.shared.theme.appTextFieldColors
 import com.example.myapplication.ui.shared.theme.isAppInDarkTheme
 import org.koin.androidx.compose.koinViewModel
 import org.koin.compose.koinInject
@@ -154,7 +154,7 @@ fun BooksHomeScreen(
 
     pendingDeleteBook?.let { target ->
         val deletesDisk = !target.local
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { pendingDeleteBook = null },
             title = { Text("Delete audiobook?") },
             text = {
@@ -364,12 +364,7 @@ fun BooksHomeScreen(
                             }
                         },
                         shape = RoundedCornerShape(16.dp),
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = IosDesign.groupRowBackground(isDark),
-                            unfocusedContainerColor = IosDesign.groupRowBackground(isDark),
-                            focusedBorderColor = MaterialTheme.colorScheme.primary,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
-                        ),
+                        colors = appTextFieldColors(isDark),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }

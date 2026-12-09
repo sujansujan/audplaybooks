@@ -64,8 +64,6 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import com.example.myapplication.ui.shared.theme.BrandDeepRed
-import com.example.myapplication.ui.shared.theme.BrandOrange
 import com.example.myapplication.ui.shared.theme.IosDesign
 import com.example.myapplication.ui.shared.theme.MotionTokens
 import com.example.myapplication.ui.shared.theme.SquircleShape
@@ -619,7 +617,7 @@ fun SpringyOutlinedField(
                 .background(containerColor, shape)
                 .border(
                     width = (1f + 0.5f * rim.value).dp,
-                    color = if (isError) BrandDeepRed else lerp(restRim, BrandOrange, rimFraction),
+                    color = if (isError) MaterialTheme.colorScheme.error else lerp(restRim, MaterialTheme.colorScheme.primary, rimFraction),
                     shape = shape,
                 ),
         ) {
@@ -667,7 +665,7 @@ fun SpringyOutlinedField(
                                 scaleY = 1f - 0.28f * f
                             },
                         ) {
-                            val labelColor = if (isError) BrandDeepRed else if (focused) BrandOrange else muted
+                            val labelColor = if (isError) MaterialTheme.colorScheme.error else if (focused) MaterialTheme.colorScheme.primary else muted
                             ProvideTextStyle(bodyStyle.copy(color = labelColor)) { label() }
                         }
                     }
@@ -677,7 +675,7 @@ fun SpringyOutlinedField(
         }
         if (supportingText != null) {
             Box(Modifier.padding(start = 16.dp, top = 4.dp, end = 16.dp)) {
-                ProvideTextStyle(MaterialTheme.typography.bodySmall.copy(color = if (isError) BrandDeepRed else muted)) {
+                ProvideTextStyle(MaterialTheme.typography.bodySmall.copy(color = if (isError) MaterialTheme.colorScheme.error else muted)) {
                     supportingText()
                 }
             }

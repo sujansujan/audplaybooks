@@ -3,7 +3,9 @@ package com.example.myapplication.audiobooks.ui
 import androidx.compose.runtime.mutableIntStateOf
 import android.os.Bundle
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.snapping.SnapPosition
@@ -32,6 +34,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -60,14 +64,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.myapplication.audiobooks.domain.timeline.BookTimeline
 import com.example.myapplication.audiobooks.playback.AudiobookSessionCommands
-import com.example.myapplication.ui.shared.components.IosSwitch
 import com.example.myapplication.ui.shared.components.MotionBottomSheet
-import com.example.myapplication.ui.shared.theme.DraculaBackgroundDeep
-import com.example.myapplication.ui.shared.theme.DraculaForeground
-import com.example.myapplication.ui.shared.theme.DraculaPurple
-import com.example.myapplication.ui.shared.theme.DraculaTextSecondary
+import com.example.myapplication.ui.shared.theme.IosDesign
 import com.example.myapplication.ui.shared.theme.SnProFamily
-import com.example.myapplication.ui.shared.theme.SquircleCornerShape
+import com.example.myapplication.ui.shared.theme.appSwitchColors
+import com.example.myapplication.ui.shared.theme.isAppInDarkTheme
 import com.example.myapplication.utils.Haptic
 import com.example.myapplication.utils.performHaptic
 import com.phnem.vetro.R
@@ -84,22 +85,20 @@ import kotlinx.coroutines.flow.drop
 
 internal enum class PlayerSheet { CHAPTERS, SPEED, TIMER, NARRATION, MORE, MARKERS }
 
-private val Ink = DraculaForeground
-private val Muted = DraculaTextSecondary
-
-/** Общая оболочка шторок плеера. */
+/** Unified Dracula/Alucard bottom sheet frame for player controls. */
 @Composable
 internal fun PlayerSheetFrame(
     visible: MutableTransitionState<Boolean>,
     onDismiss: () -> Unit,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val isDark = isAppInDarkTheme()
     MotionBottomSheet(
         visibleState = visible,
         onDismiss = onDismiss,
-        isDark = true,
+        isDark = isDark,
         panelModifier = Modifier.fillMaxWidth(),
-        containerColor = DraculaBackgroundDeep,
+        containerColor = IosDesign.sheetSurface(isDark),
     ) {
         Column(
             Modifier
@@ -114,41 +113,56 @@ internal fun PlayerSheetFrame(
 
 @Composable
 private fun SheetTitle(text: String, trailing: String? = null) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Row(verticalAlignment = Alignment.Bottom) {
-        Text(text, color = Ink, fontFamily = SnProFamily, fontWeight = FontWeight.Bold, fontSize = 22.sp,
-            modifier = Modifier.weight(1f))
-        if (trailing != null) Text(trailing, color = Muted, fontFamily = SnProFamily, fontSize = 14.sp)
+        Text(
+            text,
+            color = ink,
+            fontFamily = SnProFamily,
+            fontWeight = FontWeight.Bold,
+            fontSize = 22.sp,
+            modifier = Modifier.weight(1f),
+        )
+        if (trailing != null) Text(trailing, color = muted, fontFamily = SnProFamily, fontSize = 14.sp)
     }
 }
 
-/** Главная кнопка шторки — белая капсула, как «Start» в референсе. */
 @Composable
 private fun PrimaryCapsule(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val primary = MaterialTheme.colorScheme.primary
+    val onPrimary = MaterialTheme.colorScheme.onPrimary
     Box(
         modifier
             .fillMaxWidth()
-            .height(56.dp)
+            .height(54.dp)
             .clip(CircleShape)
-            .background(Color.White)
+            .background(primary)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text, color = Color(0xFF111111), fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold, fontSize = 17.sp)
+        Text(text, color = onPrimary, fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
     }
 }
 
 @Composable
 internal fun Pill(text: String, selected: Boolean, onClick: () -> Unit) {
+    val isDark = isAppInDarkTheme()
+    val primary = MaterialTheme.colorScheme.primary
+    val onPrimary = MaterialTheme.colorScheme.onPrimary
+    val bg = if (selected) primary else IosDesign.groupRowBackground(isDark)
+    val borderColor = if (selected) primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
     Text(
         text = text,
-        color = if (selected) Color(0xFF111111) else Muted,
+        color = if (selected) onPrimary else MaterialTheme.colorScheme.onSurface,
         fontFamily = SnProFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 14.sp,
         maxLines = 1,
         modifier = Modifier
             .clip(CircleShape)
-            .background(if (selected) Color.White else Color.White.copy(alpha = 0.08f))
+            .background(bg)
+            .border(BorderStroke(1.dp, borderColor), CircleShape)
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 9.dp),
     )
@@ -185,6 +199,8 @@ internal fun TickRuler(
             onSelected(it)
         }
     }
+    val tickColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val needleColor = MaterialTheme.colorScheme.primary
     BoxWithConstraints(modifier.fillMaxWidth().height(64.dp)) {
         val side = maxWidth / 2 - spacing / 2
         LazyRow(
@@ -194,7 +210,6 @@ internal fun TickRuler(
             modifier = Modifier
                 .fillMaxWidth()
                 .fillMaxHeight()
-                // Края растворяются: линейка «уходит» за границы, а не обрывается.
                 .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                 .drawWithContent {
                     drawContent()
@@ -214,7 +229,7 @@ internal fun TickRuler(
                             .width(2.dp)
                             .height(if (major) 28.dp else 16.dp)
                             .clip(CircleShape)
-                            .background(Color.White.copy(alpha = if (major) 0.62f else 0.32f)),
+                            .background(tickColor.copy(alpha = if (major) 0.78f else 0.35f)),
                     )
                 }
             }
@@ -225,7 +240,7 @@ internal fun TickRuler(
                 .width(3.dp)
                 .height(40.dp)
                 .clip(CircleShape)
-                .background(Color.White),
+                .background(needleColor),
         )
     }
 }
@@ -245,7 +260,7 @@ internal fun ColumnScope.SleepTimerSheetContent(
     Spacer(Modifier.height(18.dp))
     Text(
         strings.duration(minutes),
-        color = Ink,
+        color = MaterialTheme.colorScheme.onSurface,
         fontFamily = SnProFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 44.sp,
@@ -309,11 +324,12 @@ private fun start(controller: androidx.media3.session.MediaController, minutes: 
 internal fun ColumnScope.SpeedSheetContent(state: AudiobookPlayerState, strings: PlayerStrings) {
     val controller = state.controller ?: return
     val speed = state.book?.speed ?: 1f
+    val isDark = isAppInDarkTheme()
     SheetTitle(strings.speedTitle)
     Spacer(Modifier.height(18.dp))
     Text(
         formatSpeed(speed),
-        color = DraculaPurple,
+        color = MaterialTheme.colorScheme.primary,
         fontFamily = SnProFamily,
         fontWeight = FontWeight.SemiBold,
         fontSize = 44.sp,
@@ -338,8 +354,9 @@ internal fun ColumnScope.SpeedSheetContent(state: AudiobookPlayerState, strings:
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(22.dp))
-            .background(Color.Black.copy(alpha = 0.22f))
+            .clip(RoundedCornerShape(18.dp))
+            .background(IosDesign.groupRowBackground(isDark))
+            .border(BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)), RoundedCornerShape(18.dp))
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -347,43 +364,45 @@ internal fun ColumnScope.SpeedSheetContent(state: AudiobookPlayerState, strings:
     }
 }
 
-/**
- * Пропуск тишины уровнями: «Выкл / Мягко / Обычно / Сильно». Выбранный уровень — оранжевый
- * (правило «активное — оранжевое»), «Выкл» выбранным белым не подсвечивается как настройка.
- */
 @Composable
 private fun SkipSilenceLevels(
     state: AudiobookPlayerState,
     strings: PlayerStrings,
     controller: androidx.media3.session.MediaController,
 ) {
+    val primary = MaterialTheme.colorScheme.primary
+    val onPrimary = MaterialTheme.colorScheme.onPrimary
+    val ink = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     Column(Modifier.fillMaxWidth()) {
-        Text(strings.skipSilence, color = Ink, fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-        Text(strings.skipSilenceHint, color = Muted, fontFamily = SnProFamily, fontSize = 12.sp)
+        Text(strings.skipSilence, color = ink, fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+        Text(strings.skipSilenceHint, color = muted, fontFamily = SnProFamily, fontSize = 12.sp)
         Spacer(Modifier.height(10.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             strings.skipSilenceLevels.forEachIndexed { index, label ->
                 val selected = state.skipSilenceLevel == index
+                val bg = when {
+                    selected && index > 0 -> primary
+                    selected -> MaterialTheme.colorScheme.surfaceVariant
+                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                }
+                val fg = when {
+                    selected && index > 0 -> onPrimary
+                    selected -> ink
+                    else -> muted
+                }
+                val border = if (selected) primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
                 Text(
                     text = label,
-                    color = when {
-                        selected && index > 0 -> DraculaBackgroundDeep
-                        selected -> Color(0xFF111111)
-                        else -> Muted
-                    },
+                    color = fg,
                     fontFamily = SnProFamily,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 13.sp,
                     maxLines = 1,
                     modifier = Modifier
                         .clip(CircleShape)
-                        .background(
-                            when {
-                                selected && index > 0 -> DraculaPurple
-                                selected -> Color.White
-                                else -> Color.White.copy(alpha = 0.08f)
-                            },
-                        )
+                        .background(bg)
+                        .border(BorderStroke(1.dp, border), CircleShape)
                         .clickable {
                             controller.sendCustomCommand(
                                 AudiobookSessionCommands.setSkipSilence,
@@ -409,15 +428,22 @@ internal fun ColumnScope.ChaptersSheetContent(
 ) {
     val book = state.book ?: return
     val timeline: BookTimeline = state.timeline ?: run {
-        Text(book.chapterTitle, color = Muted, fontFamily = SnProFamily)
+        Text(book.chapterTitle, color = MaterialTheme.colorScheme.onSurfaceVariant, fontFamily = SnProFamily)
         return
     }
     val current = chapterPosition(book, timeline, state.trackPositionMs.longValue)
     var onlyNotListened by remember { mutableStateOf(false) }
     val chapters = timeline.chapters.withIndex().filter { !onlyNotListened || it.index >= current.index }
 
-    Text(book.title, color = Ink, fontFamily = SnProFamily, fontWeight = FontWeight.Bold, fontSize = 20.sp,
-        maxLines = 2, overflow = TextOverflow.Ellipsis)
+    Text(
+        book.title,
+        color = MaterialTheme.colorScheme.onSurface,
+        fontFamily = SnProFamily,
+        fontWeight = FontWeight.Bold,
+        fontSize = 20.sp,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+    )
     Spacer(Modifier.height(10.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         MetaPill(strings.chapterCount(timeline.chapters.size))
@@ -470,8 +496,16 @@ internal fun ColumnScope.ChaptersSheetContent(
 @Composable
 private fun MetaPill(text: String) {
     Text(
-        text, color = Muted, fontFamily = SnProFamily, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1,
-        modifier = Modifier.clip(CircleShape).background(Color.White.copy(alpha = 0.07f)).padding(horizontal = 11.dp, vertical = 6.dp),
+        text,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        fontFamily = SnProFamily,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Medium,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .padding(horizontal = 11.dp, vertical = 6.dp),
     )
 }
 
@@ -487,11 +521,18 @@ private fun ChapterRow(
     marked: Boolean = false,
     onClick: () -> Unit,
 ) {
+    val isDark = isAppInDarkTheme()
+    val primary = MaterialTheme.colorScheme.primary
+    val ink = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val rowBg = if (isCurrent) primary.copy(alpha = 0.14f) else IosDesign.groupRowBackground(isDark)
+    val rowBorder = if (isCurrent) primary.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
     Row(
         Modifier
             .fillMaxWidth()
             .clip(shape)
-            .background(Color.Black.copy(alpha = if (isCurrent) 0.34f else 0.22f))
+            .background(rowBg)
+            .border(BorderStroke(1.dp, rowBorder), shape)
             .clickable(onClick = onClick)
             .padding(start = 14.dp, end = 12.dp, top = 11.dp, bottom = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -499,7 +540,7 @@ private fun ChapterRow(
         Column(Modifier.weight(1f)) {
             Text(
                 title,
-                color = if (listened) Muted else Ink,
+                color = if (listened) muted else ink,
                 fontFamily = SnProFamily,
                 fontWeight = if (listened) FontWeight.Medium else FontWeight.SemiBold,
                 fontSize = 14.sp,
@@ -508,32 +549,31 @@ private fun ChapterRow(
             )
             Spacer(Modifier.height(3.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                // Оранжевая точка — ещё не прослушано; у прослушанных её роль берёт галочка.
                 if (!listened) {
-                    Box(Modifier.size(6.dp).clip(CircleShape).background(DraculaPurple))
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(primary))
                     Spacer(Modifier.width(6.dp))
                 }
-                Text(subtitle, color = Muted, fontFamily = SnProFamily, fontSize = 11.sp, maxLines = 1)
+                Text(subtitle, color = muted, fontFamily = SnProFamily, fontSize = 11.sp, maxLines = 1)
             }
             if (progress != null) {
                 Spacer(Modifier.height(6.dp))
-                Box(Modifier.fillMaxWidth().height(2.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.14f))) {
-                    Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(2.dp).background(DraculaPurple))
+                Box(Modifier.fillMaxWidth().height(2.dp).clip(CircleShape).background(ink.copy(alpha = 0.14f))) {
+                    Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(2.dp).background(primary))
                 }
             }
         }
         Spacer(Modifier.width(8.dp))
         if (marked) {
-            PhIcon(R.drawable.ph_bookmark_simple_fill, 16.dp, Color.White)
+            PhIcon(R.drawable.ph_bookmark_simple_fill, 16.dp, primary)
             Spacer(Modifier.width(8.dp))
         }
         if (isCurrent) {
-            PlayingBars(playing, 18.dp, DraculaPurple)
+            PlayingBars(playing, 18.dp, primary)
         } else {
             PhIcon(
                 icon = R.drawable.ph_check,
                 size = 18.dp,
-                tint = if (listened) Muted else Color.White.copy(alpha = 0.22f),
+                tint = if (listened) muted else muted.copy(alpha = 0.35f),
             )
         }
     }
@@ -554,48 +594,56 @@ internal fun ColumnScope.NarrationSheetContent(
     strings: PlayerStrings,
     onPick: (NarrationOption) -> Unit,
 ) {
+    val isDark = isAppInDarkTheme()
+    val primary = MaterialTheme.colorScheme.primary
+    val ink = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     SheetTitle(strings.narrationTitle)
     Spacer(Modifier.height(14.dp))
     when {
         model.loading -> Row(verticalAlignment = Alignment.CenterVertically) {
-            CircularProgressIndicator(color = DraculaPurple, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+            CircularProgressIndicator(color = primary, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(10.dp))
-            Text(strings.narrationSearching, color = Muted, fontFamily = SnProFamily, fontSize = 14.sp)
+            Text(strings.narrationSearching, color = muted, fontFamily = SnProFamily, fontSize = 14.sp)
         }
-        model.options.size <= 1 -> Text(strings.narrationNone, color = Muted, fontFamily = SnProFamily, fontSize = 14.sp)
+        model.options.size <= 1 -> Text(strings.narrationNone, color = muted, fontFamily = SnProFamily, fontSize = 14.sp)
     }
     if (model.options.isNotEmpty()) {
         Spacer(Modifier.height(8.dp))
-        LazyColumn(flingBehavior = com.example.myapplication.ui.shared.theme.IosScroll.flingBehavior(), verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.heightIn(max = 460.dp)) {
+        LazyColumn(flingBehavior = com.example.myapplication.ui.shared.theme.IosScroll.flingBehavior(), verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.heightIn(max = 460.dp)) {
             itemsIndexed(model.options, key = { _, o -> o.key }) { i, option ->
+                val shape = groupRowShape(i, model.options.size)
+                val rowBg = if (option.current) primary.copy(alpha = 0.14f) else IosDesign.groupRowBackground(isDark)
+                val rowBorder = if (option.current) primary.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .clip(groupRowShape(i, model.options.size))
-                        .background(Color.Black.copy(alpha = if (option.current) 0.34f else 0.22f))
+                        .clip(shape)
+                        .background(rowBg)
+                        .border(BorderStroke(1.dp, rowBorder), shape)
                         .clickable(enabled = !option.current) { onPick(option) }
                         .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    PhIcon(R.drawable.ph_microphone, 20.dp, if (option.current) DraculaPurple else Muted)
+                    PhIcon(R.drawable.ph_microphone, 20.dp, if (option.current) primary else muted)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(option.narrators.ifBlank { "—" }, color = Ink, fontFamily = SnProFamily,
+                        Text(option.narrators.ifBlank { "—" }, color = ink, fontFamily = SnProFamily,
                             fontWeight = FontWeight.SemiBold, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
                             listOfNotNull(option.duration, option.source, if (option.current) strings.narrationCurrent else null)
                                 .joinToString(" • "),
-                            color = Muted, fontFamily = SnProFamily, fontSize = 12.sp, maxLines = 1,
+                            color = muted, fontFamily = SnProFamily, fontSize = 12.sp, maxLines = 1,
                         )
                     }
-                    if (option.current) PhIcon(R.drawable.ph_check, 18.dp, DraculaPurple)
+                    if (option.current) PhIcon(R.drawable.ph_check, 18.dp, primary)
                 }
             }
         }
     }
     model.message?.let {
         Spacer(Modifier.height(10.dp))
-        Text(it, color = Muted, fontFamily = SnProFamily, fontSize = 13.sp)
+        Text(it, color = muted, fontFamily = SnProFamily, fontSize = 13.sp)
     }
 }
 
@@ -667,30 +715,37 @@ internal fun ColumnScope.MoreSheetContent(
     Spacer(Modifier.height(3.dp))
     SmartRewindRow(strings)
     Spacer(Modifier.height(3.dp))
+    val isDark = isAppInDarkTheme()
+    val silenceShape = RoundedCornerShape(18.dp)
     Box(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color.Black.copy(alpha = 0.22f))
+            .clip(silenceShape)
+            .background(IosDesign.groupRowBackground(isDark))
+            .border(BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)), silenceShape)
             .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
         SkipSilenceLevels(state, strings, controller)
     }
 }
 
-/** Строка-действие: делает дело сразу, без перехода на другой лист (поэтому без стрелки). */
 @Composable
 private fun ActionRow(title: String, icon: Int, enabled: Boolean, onClick: () -> Unit) {
+    val isDark = isAppInDarkTheme()
+    val ink = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val shape = RoundedCornerShape(18.dp)
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color.Black.copy(alpha = 0.22f))
+            .clip(shape)
+            .background(IosDesign.groupRowBackground(isDark))
+            .border(BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)), shape)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        val tint = if (enabled) Ink else Muted
+        val tint = if (enabled) ink else muted
         PhIcon(icon, 18.dp, tint)
         Spacer(Modifier.width(12.dp))
         Text(title, color = tint, fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
@@ -700,26 +755,30 @@ private fun ActionRow(title: String, icon: Int, enabled: Boolean, onClick: () ->
 
 @Composable
 private fun NavRow(title: String, icon: Int, onClick: () -> Unit) {
+    val isDark = isAppInDarkTheme()
+    val ink = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val shape = RoundedCornerShape(18.dp)
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color.Black.copy(alpha = 0.22f))
+            .clip(shape)
+            .background(IosDesign.groupRowBackground(isDark))
+            .border(BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)), shape)
             .clickable(onClick = onClick)
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        PhIcon(icon, 18.dp, Ink)
+        PhIcon(icon, 18.dp, ink)
         Spacer(Modifier.width(12.dp))
-        Text(title, color = Ink, fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
+        Text(title, color = ink, fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
             modifier = Modifier.weight(1f))
-        PhIcon(R.drawable.ph_caret_right, 16.dp, Muted)
+        PhIcon(R.drawable.ph_caret_right, 16.dp, muted)
     }
 }
 
-// ---------- Маркеры ----------
+// ---------- Bookmarks ----------
 
-/** Список маркеров книги: время на шкале книги и глава; тап — перейти, крестик — удалить. */
 @Composable
 internal fun ColumnScope.MarkersSheetContent(
     state: AudiobookPlayerState,
@@ -728,17 +787,33 @@ internal fun ColumnScope.MarkersSheetContent(
     onDelete: (com.example.myapplication.audiobooks.data.AudiobookMarker) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val isDark = isAppInDarkTheme()
+    val primary = MaterialTheme.colorScheme.primary
+    val ink = MaterialTheme.colorScheme.onSurface
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     SheetTitle(strings.markersTitle, trailing = markers.size.toString())
     Spacer(Modifier.height(14.dp))
     val timeline = state.timeline
-    LazyColumn(flingBehavior = com.example.myapplication.ui.shared.theme.IosScroll.flingBehavior(), verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.heightIn(max = 460.dp)) {
+    if (markers.isEmpty()) {
+        Text(
+            text = "No bookmarks saved for this book yet.",
+            color = muted,
+            fontFamily = SnProFamily,
+            fontSize = 14.sp,
+            modifier = Modifier.padding(vertical = 8.dp),
+        )
+        return
+    }
+    LazyColumn(flingBehavior = com.example.myapplication.ui.shared.theme.IosScroll.flingBehavior(), verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.heightIn(max = 460.dp)) {
         itemsIndexed(markers, key = { _, m -> m.id }) { i, marker ->
             val chapter = timeline?.chapterAt(marker.globalMs)
+            val shape = groupRowShape(i, markers.size)
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clip(groupRowShape(i, markers.size))
-                    .background(Color.Black.copy(alpha = 0.22f))
+                    .clip(shape)
+                    .background(IosDesign.groupRowBackground(isDark))
+                    .border(BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)), shape)
                     .clickable {
                         state.seekToGlobal(marker.globalMs)
                         onDismiss()
@@ -746,13 +821,13 @@ internal fun ColumnScope.MarkersSheetContent(
                     .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                PhIcon(R.drawable.ph_bookmark_simple_fill, 16.dp, Ink)
+                PhIcon(R.drawable.ph_bookmark_simple_fill, 16.dp, primary)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(formatClock(marker.globalMs), color = Ink, fontFamily = SnProFamily,
+                    Text(formatClock(marker.globalMs), color = ink, fontFamily = SnProFamily,
                         fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
                     chapter?.let {
-                        Text(it.title, color = Muted, fontFamily = SnProFamily, fontSize = 12.sp,
+                        Text(it.title, color = muted, fontFamily = SnProFamily, fontSize = 12.sp,
                             maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
@@ -760,7 +835,7 @@ internal fun ColumnScope.MarkersSheetContent(
                     Modifier.size(40.dp).clip(CircleShape).clickable { onDelete(marker) },
                     contentAlignment = Alignment.Center,
                 ) {
-                    PhIcon(R.drawable.ph_x, 16.dp, Muted)
+                    PhIcon(R.drawable.ph_x, 16.dp, muted)
                 }
             }
         }
@@ -769,52 +844,55 @@ internal fun ColumnScope.MarkersSheetContent(
 
 @Composable
 private fun SettingRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    val isDark = isAppInDarkTheme()
+    val shape = RoundedCornerShape(18.dp)
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color.Black.copy(alpha = 0.22f))
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .clip(shape)
+            .background(IosDesign.groupRowBackground(isDark))
+            .border(BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)), shape)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(title, color = Ink, fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
+        Text(title, color = MaterialTheme.colorScheme.onSurface, fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold, fontSize = 15.sp,
             modifier = Modifier.weight(1f))
-        IosSwitch(checked = checked, onCheckedChange = onChange)
+        Switch(checked = checked, onCheckedChange = onChange, colors = appSwitchColors())
     }
 }
 
-/**
- * Выключатель умной перемотки. Сервис читает тот же файл настроек при каждом возобновлении, поэтому
- * отдельной команды сессии не нужно: приложение и сервис живут в одном процессе.
- */
 @Composable
 private fun SmartRewindRow(strings: PlayerStrings) {
     val context = androidx.compose.ui.platform.LocalContext.current
+    val isDark = isAppInDarkTheme()
     val prefs = remember(context) {
         context.getSharedPreferences("audiobook_player_options", android.content.Context.MODE_PRIVATE)
     }
     var enabled by remember { mutableStateOf(prefs.getBoolean("smart_rewind", true)) }
+    val shape = RoundedCornerShape(18.dp)
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .background(Color.Black.copy(alpha = 0.22f))
-            .padding(horizontal = 16.dp, vertical = 14.dp),
+            .clip(shape)
+            .background(IosDesign.groupRowBackground(isDark))
+            .border(BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)), shape)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                strings.smartRewind, color = Ink, fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold,
+                strings.smartRewind, color = MaterialTheme.colorScheme.onSurface, fontFamily = SnProFamily, fontWeight = FontWeight.SemiBold,
                 fontSize = 15.sp, modifier = Modifier.weight(1f),
             )
-            IosSwitch(
+            Switch(
                 checked = enabled,
                 onCheckedChange = {
                     enabled = it
                     prefs.edit().putBoolean("smart_rewind", it).apply()
                 },
+                colors = appSwitchColors(),
             )
         }
-        Text(strings.smartRewindHint, color = Muted, fontFamily = SnProFamily, fontSize = 12.sp)
+        Text(strings.smartRewindHint, color = MaterialTheme.colorScheme.onSurfaceVariant, fontFamily = SnProFamily, fontSize = 12.sp)
     }
 }
 

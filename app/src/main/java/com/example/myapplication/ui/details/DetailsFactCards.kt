@@ -1,6 +1,8 @@
 package com.example.myapplication.ui.details
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,7 +29,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.example.myapplication.ui.shared.components.RollingNumberText
-import com.example.myapplication.ui.shared.theme.BrandOrange
+import com.example.myapplication.ui.shared.theme.IosDesign
 import com.example.myapplication.ui.shared.theme.SnProFamily
 import com.example.myapplication.ui.shared.theme.SquircleShape
 
@@ -65,13 +67,15 @@ private fun DetailFactCard(
     isDark: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val cardBg = if (isDark) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.05f)
-    val wellBg = if (isDark) Color.Black.copy(alpha = 0.55f) else Color.White
+    val cardBg = IosDesign.groupRowBackground(isDark)
+    val wellBg = MaterialTheme.colorScheme.surfaceVariant
+    val shape = SquircleShape(FactCardRadius)
     Row(
         modifier = modifier
             .heightIn(min = FactCardHeight)
-            .clip(SquircleShape(FactCardRadius))
+            .clip(shape)
             .background(cardBg)
+            .border(BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)), shape)
             .padding(start = 8.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -85,7 +89,7 @@ private fun DetailFactCard(
             Icon(
                 imageVector = fact.icon,
                 contentDescription = null,
-                tint = BrandOrange,
+                tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(20.dp),
             )
         }

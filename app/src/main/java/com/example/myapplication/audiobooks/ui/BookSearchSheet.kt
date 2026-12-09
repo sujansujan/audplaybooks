@@ -72,6 +72,7 @@ import com.example.myapplication.ui.shared.theme.IosDesign
 import com.example.myapplication.ui.shared.theme.IosScroll
 import com.example.myapplication.ui.shared.theme.SnProFamily
 import com.example.myapplication.ui.shared.theme.appTertiary
+import com.example.myapplication.ui.shared.theme.appTextFieldColors
 import com.example.myapplication.ui.shared.theme.isAppInDarkTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -194,6 +195,7 @@ fun BookSearchOverlay(
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { runSearch() }),
                 shape = RoundedCornerShape(16.dp),
+                colors = appTextFieldColors(isDark),
             )
         }
         Spacer(Modifier.height(10.dp))

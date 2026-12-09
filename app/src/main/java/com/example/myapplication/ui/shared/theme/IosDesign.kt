@@ -90,25 +90,14 @@ object IosDesign {
 
     fun screenGradient(isDark: Boolean): Brush {
         val bg = groupedBackground(isDark)
-        return if (isDark) {
-            Brush.verticalGradient(
-                colorStops = arrayOf(
-                    0f to Color(0xFF342D4A),
-                    0.24f to Color(0xFF2D2B3D),
-                    0.55f to bg,
-                    1f to bg,
-                ),
-            )
-        } else {
-            Brush.verticalGradient(
-                colorStops = arrayOf(
-                    0f to Color(0xFFEEE8FF),
-                    0.28f to Color(0xFFF9F4E4),
-                    0.60f to bg,
-                    1f to bg,
-                ),
-            )
-        }
+        val top = if (isDark) DraculaBackgroundDeep else AlucardBackgroundDeep
+        return Brush.verticalGradient(
+            colorStops = arrayOf(
+                0f to top,
+                0.28f to bg,
+                1f to bg,
+            ),
+        )
     }
 
     fun rowBackground(isDark: Boolean): Color =
@@ -158,22 +147,19 @@ object IosDesign {
      * попытки попасть в суб-1dp iOS 0.5pt.
      */
     fun separator(isDark: Boolean): Color =
-        if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.16f)
+        if (isDark) DraculaOutlineBright.copy(alpha = 0.45f) else AlucardBorder.copy(alpha = 0.65f)
 
     val SeparatorThickness = 1.dp
 
-    /** Отступ строки-контента и, соответственно, левый inset разделителя (§8): 16 + 29 + 12. */
     val ListHorizontalInset = 16.dp
     val ListIconTextGap = 12.dp
     val SeparatorInset = 16.dp + 32.dp + 12.dp
 
-    /** Chevron / вторичные иконки: #C7C7CC. */
     fun chevron(isDark: Boolean): Color =
-        if (isDark) Color.White.copy(alpha = 0.30f) else Color(0xFFC7C7CC)
+        if (isDark) DraculaTextSecondary.copy(alpha = 0.55f) else AlucardComment.copy(alpha = 0.55f)
 
-    /** Highlight при нажатии строки: light #D1D1D6 / тональный dark аналог (§3.3, §8). */
     fun rowHighlight(isDark: Boolean): Color =
-        if (isDark) Color.White.copy(alpha = 0.12f) else Color(0xFFD1D1D6).copy(alpha = 0.9f)
+        if (isDark) DraculaCurrentLine.copy(alpha = 0.65f) else AlucardSelection.copy(alpha = 0.7f)
 }
 
 /**

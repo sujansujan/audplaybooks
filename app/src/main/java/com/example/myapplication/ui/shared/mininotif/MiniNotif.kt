@@ -97,9 +97,15 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.example.myapplication.ui.shared.theme.BrandDeepRed
-import com.example.myapplication.ui.shared.theme.BrandGreen
-import com.example.myapplication.ui.shared.theme.BrandOrange
+import com.example.myapplication.ui.shared.theme.AlucardBorder
+import com.example.myapplication.ui.shared.theme.AlucardSurface
+import com.example.myapplication.ui.shared.theme.DraculaOutlineBright
+import com.example.myapplication.ui.shared.theme.DraculaSurface
+import com.example.myapplication.ui.shared.theme.appError
+import com.example.myapplication.ui.shared.theme.appOnPrimary
+import com.example.myapplication.ui.shared.theme.appPrimary
+import com.example.myapplication.ui.shared.theme.appSuccess
+import com.example.myapplication.ui.shared.theme.appWarning
 import com.example.myapplication.ui.shared.theme.MotionTokens
 import com.example.myapplication.ui.shared.theme.isAppInDarkTheme
 import com.example.myapplication.ui.shared.theme.rememberReducedMotion
@@ -391,9 +397,9 @@ private val IslandSideMargin = 12.dp
 private val SeedWidth = 52.dp
 private val SeedHeight = 24.dp
 
-/** Серый «объект» референса (--object): тёмно-серый в тёмной теме, бледно-серый в светлой. */
-private val ObjectDark = Color(0xFF2C2C2C)
-private val ObjectLight = Color(0xFFEDEDED)
+/** Surface tint matching Dracula (dark) and Alucard (light). */
+private val ObjectDark = DraculaSurface
+private val ObjectLight = AlucardSurface
 
 /** Кривая появления содержимого из референса: cubic-bezier(.16, 1, .3, 1). */
 private val ContentEase = CubicBezierEasing(0.16f, 1f, 0.3f, 1f)
@@ -784,7 +790,7 @@ fun MiniNotifHost(
 
     // Поверхность и кромка общие у обоих видов.
     val surface = if (isDark) ObjectDark else ObjectLight
-    val rim = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.08f)
+    val rim = if (isDark) DraculaOutlineBright.copy(alpha = 0.7f) else AlucardBorder.copy(alpha = 0.85f)
 
     if (asIsland) {
         Box(modifier.fillMaxSize().onGloballyPositioned { hostOrigin = it.positionInWindow() }) {
@@ -990,19 +996,19 @@ private fun MiniNotifCardContent(
     }
 }
 
-/** Значок смысла: круг цвета бренда с белой пиктограммой Phosphor; у «Info» и «Progress» — нейтральный круг. */
+/** Semantic status badge aligned with Dracula (dark) and Alucard (light) accents. */
 @Composable
 private fun KindBadge(kind: MiniNotifKind, isDark: Boolean, size: Dp = IconSize, glyphSize: Dp = 16.dp) {
-    val neutral = if (isDark) Color.White.copy(alpha = 0.16f) else Color.Black.copy(alpha = 0.08f)
-    // На тёмном (и на чёрном острове в светлой теме) значок белый.
-    val glyphNeutral = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface
+    val neutral = MaterialTheme.colorScheme.surfaceVariant
+    val glyphNeutral = MaterialTheme.colorScheme.onSurface
+    val onAccent = appOnPrimary(isDark)
     val bg: Color
     val glyph: Color
     val icon: Int
     when (kind) {
-        MiniNotifKind.Success -> { bg = BrandGreen; glyph = Color.White; icon = R.drawable.ph_check }
-        MiniNotifKind.Warning -> { bg = BrandOrange; glyph = Color.White; icon = R.drawable.ph_warning_fill }
-        MiniNotifKind.Error -> { bg = BrandDeepRed; glyph = Color.White; icon = R.drawable.ph_x }
+        MiniNotifKind.Success -> { bg = appSuccess(isDark); glyph = onAccent; icon = R.drawable.ph_check }
+        MiniNotifKind.Warning -> { bg = appWarning(isDark); glyph = onAccent; icon = R.drawable.ph_warning_fill }
+        MiniNotifKind.Error -> { bg = appError(isDark); glyph = onAccent; icon = R.drawable.ph_x }
         MiniNotifKind.Info -> { bg = neutral; glyph = glyphNeutral; icon = R.drawable.ph_info_fill }
         MiniNotifKind.Progress -> { bg = neutral; glyph = glyphNeutral; icon = 0 }
     }
@@ -1014,7 +1020,7 @@ private fun KindBadge(kind: MiniNotifKind, isDark: Boolean, size: Dp = IconSize,
             CircularProgressIndicator(
                 modifier = Modifier.size(glyphSize),
                 strokeWidth = 2.2.dp,
-                color = BrandOrange,
+                color = appPrimary(isDark),
                 trackColor = Color.Transparent,
             )
         } else {

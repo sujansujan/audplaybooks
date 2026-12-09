@@ -35,7 +35,6 @@ import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -86,6 +85,7 @@ import com.example.myapplication.audiobooks.playback.BookDownloadState
 import com.example.myapplication.audiobooks.playback.DownloadStatus
 import com.example.myapplication.audiobooks.playback.DownloadUiFormat
 import com.example.myapplication.ui.shared.mininotif.MiniNotif
+import com.example.myapplication.ui.shared.theme.AppAlertDialog
 import com.example.myapplication.ui.shared.theme.IosDesign
 import com.example.myapplication.ui.shared.theme.SnProFamily
 import com.example.myapplication.ui.shared.theme.appError
@@ -135,7 +135,7 @@ fun DownloadsScreen(
 
     pendingDeleteDl?.let { target ->
         val label = target.title.ifBlank { target.variantId }
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { pendingDeleteDl = null },
             title = { Text("Delete audiobook files?") },
             text = { Text("Delete \"$label\" files from storage and remove it from your library?") },

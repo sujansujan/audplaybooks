@@ -39,11 +39,9 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -100,11 +98,14 @@ import com.example.myapplication.ui.details.ActionButton
 import com.example.myapplication.ui.details.DetailFact
 import com.example.myapplication.ui.details.DetailFactGrid
 import com.example.myapplication.ui.shared.mininotif.MiniNotif
+import com.example.myapplication.ui.shared.theme.AppAlertDialog
+import com.example.myapplication.ui.shared.theme.AppDropdownMenu
 import com.example.myapplication.ui.shared.theme.IosDesign
 import com.example.myapplication.ui.shared.theme.SnProFamily
 import com.example.myapplication.ui.shared.theme.appSecondary
 import com.example.myapplication.ui.shared.theme.appSuccess
 import com.example.myapplication.ui.shared.theme.appTertiary
+import com.example.myapplication.ui.shared.theme.appTextFieldColors
 import com.example.myapplication.ui.shared.theme.isAppInDarkTheme
 import com.phnem.vetro.R
 import org.koin.androidx.compose.koinViewModel
@@ -148,7 +149,7 @@ fun BookDetailsScreen(
 
     if (confirmDeleteBook) {
         val isSafOnly = state.source == LOCAL_SOURCE_ID
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { confirmDeleteBook = false },
             title = { Text("Delete audiobook?") },
             text = {
@@ -208,7 +209,7 @@ fun BookDetailsScreen(
                             Icon(Icons.Rounded.MoreVert, contentDescription = menu.more, tint = onBg)
                         }
                         val listened = state.progress?.finished == true
-                        DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
+                        AppDropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                             DropdownMenuItem(
                                 text = { Text(if (listened) menu.markNotListened else menu.markListened) },
                                 onClick = { menuExpanded = false; viewModel.toggleListened() },
@@ -547,7 +548,8 @@ private fun InfoPage(
                         fontSize = 13.sp,
                         modifier = Modifier
                             .clip(CircleShape)
-                            .background(onBg.copy(alpha = 0.08f))
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), CircleShape)
                             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { expanded = !expanded }
                             .padding(horizontal = 16.dp, vertical = 8.dp),
                     )
@@ -659,11 +661,15 @@ private fun ChaptersPage(
         itemsIndexed(durations) { i, sec ->
             val isCurrent = i == current
             val listened = current != null && i < current
+            val shape = rowShape(i, durations.size)
+            val rowBg = if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else IosDesign.groupRowBackground(isDark)
+            val rowBorder = if (isCurrent) MaterialTheme.colorScheme.primary.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .clip(rowShape(i, durations.size))
-                    .background(if (isDark) Color.Black.copy(alpha = if (isCurrent) 0.34f else 0.22f) else Color.White.copy(alpha = 0.72f))
+                    .clip(shape)
+                    .background(rowBg)
+                    .border(BorderStroke(1.dp, rowBorder), shape)
                     .clickable { onChapter(i) }
                     .padding(start = 14.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -717,7 +723,7 @@ private fun BookCoverImage(url: String?, title: String, modifier: Modifier, isDa
     Box(
         modifier
             .clip(shape)
-            .background(if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.06f)),
+            .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,
     ) {
         if (url != null) {
@@ -739,11 +745,14 @@ private fun BookCoverImage(url: String?, title: String, modifier: Modifier, isDa
 @Composable
 private fun FavoriteCircle(favorite: Boolean, isDark: Boolean, description: String, onClick: () -> Unit) {
     val pink = appSecondary(isDark)
+    val bg = if (favorite) pink else MaterialTheme.colorScheme.surfaceVariant
+    val border = if (favorite) pink else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
     Box(
         Modifier
             .size(52.dp)
             .clip(CircleShape)
-            .background(if (favorite) pink else if (isDark) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant)
+            .background(bg)
+            .border(BorderStroke(1.dp, border), CircleShape)
             .clickable(onClickLabel = description, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
@@ -760,10 +769,13 @@ private fun FavoriteCircle(favorite: Boolean, isDark: Boolean, description: Stri
 private fun NarrationChip(text: String, selected: Boolean, isDark: Boolean, onClick: () -> Unit) {
     val primary = MaterialTheme.colorScheme.primary
     val onPrimary = MaterialTheme.colorScheme.onPrimary
+    val bg = if (selected) primary else IosDesign.groupRowBackground(isDark)
+    val border = if (selected) primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
     Row(
         Modifier
             .clip(CircleShape)
-            .background(if (selected) primary else if (isDark) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant)
+            .background(bg)
+            .border(BorderStroke(1.dp, border), CircleShape)
             .clickable(onClick = onClick)
             .padding(start = 10.dp, end = 14.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1035,7 +1047,7 @@ private fun BookmarksPage(
     var noteDraft by remember { mutableStateOf("") }
 
     editingMarker?.let { marker ->
-        AlertDialog(
+        AppAlertDialog(
             onDismissRequest = { editingMarker = null },
             title = { Text("Bookmark Note (${formatClock(marker.globalMs)})") },
             text = {
@@ -1044,6 +1056,8 @@ private fun BookmarksPage(
                     onValueChange = { noteDraft = it },
                     placeholder = { Text("Add a note for this timestamp…") },
                     maxLines = 4,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = appTextFieldColors(isDark),
                     modifier = Modifier.fillMaxWidth(),
                 )
             },

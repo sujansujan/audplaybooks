@@ -497,7 +497,7 @@ fun IosSelectionSheet(
             )
         }
         if (doneLabel != null && onDone != null) {
-            val doneAccent = options.getOrNull(selectedIndex)?.accent ?: BrandOrange
+            val doneAccent = options.getOrNull(selectedIndex)?.accent ?: MaterialTheme.colorScheme.primary
             Spacer(Modifier.height(6.dp))
             Box(
                 modifier = Modifier
@@ -686,7 +686,7 @@ private fun IosRadioDot(progress: Float, accent: Color, isDark: Boolean) {
 fun IosSwitch(
     checked: Boolean,
     modifier: Modifier = Modifier,
-    onColor: Color = BrandOrange,
+    onColor: Color = MaterialTheme.colorScheme.primary,
     onCheckedChange: ((Boolean) -> Unit)? = null,
 ) {
     // Единый прогресс 0 (off) → 1 (on): лёгкий overshoot придаёт «резину» движению.
@@ -697,8 +697,9 @@ fun IosSwitch(
     )
     val p = progress.coerceIn(0f, 1f)
 
-    val offColor = Color(0xFF787880).copy(alpha = 0.32f)
+    val offColor = MaterialTheme.colorScheme.surfaceVariant
     val trackColor = androidx.compose.ui.graphics.lerp(offColor, onColor, p)
+    val thumbColor = androidx.compose.ui.graphics.lerp(MaterialTheme.colorScheme.surface, MaterialTheme.colorScheme.onPrimary, p)
 
     // Геометрия: трек 51×31, padding 2 → внутренняя зона 47×27, ход центра thumb = 20dp.
     val thumbDiameter = 27.dp
@@ -739,7 +740,7 @@ fun IosSwitch(
                 .size(width = thumbWidth, height = thumbDiameter)
                 // corner = высота/2 → капсула остаётся идеально скруглённой при растяжении.
                 .clip(SquircleShape(thumbDiameter / 2, smoothing = 0.4f))
-                .background(Color.White),
+                .background(thumbColor),
         )
     }
 }

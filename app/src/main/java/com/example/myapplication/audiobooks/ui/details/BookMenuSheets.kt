@@ -2,7 +2,9 @@ package com.example.myapplication.audiobooks.ui.details
 
 import com.example.myapplication.ui.shared.components.SpringyOutlinedField
 import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -60,7 +62,6 @@ import coil3.request.crossfade
 import com.example.myapplication.audiobooks.data.BookPeopleOverrides
 import com.example.myapplication.audiobooks.ui.home.OrangeButton
 import com.example.myapplication.ui.shared.components.MotionBottomSheet
-import com.example.myapplication.ui.shared.theme.BrandOrange
 import com.example.myapplication.ui.shared.theme.SnProFamily
 
 /** Шторка «Автор и чтец»: два поля и кнопка «поменять местами» между ними. */
@@ -92,7 +93,8 @@ internal fun BookPeopleSheet(
                     Modifier
                         .size(44.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                        .border(BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)), CircleShape)
                         .clickable(onClickLabel = strings.swap) {
                             val kept = author
                             author = narrator
@@ -100,7 +102,7 @@ internal fun BookPeopleSheet(
                         },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Rounded.SwapVert, contentDescription = strings.swap, tint = BrandOrange, modifier = Modifier.size(24.dp))
+                    Icon(Icons.Rounded.SwapVert, contentDescription = strings.swap, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
                 }
             }
             PeopleField(narrator, strings.narratorField) { narrator = it }
@@ -175,12 +177,13 @@ internal fun BookCoverSheet(
                 Modifier
                     .padding(horizontal = 16.dp, vertical = 10.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f))
+                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                    .border(BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)), CircleShape)
                     .clickable(enabled = !picker.saving, onClick = onGallery)
                     .padding(horizontal = 14.dp, vertical = 9.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Rounded.Image, contentDescription = null, tint = BrandOrange, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.Image, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
                     strings.coverFromGallery,
@@ -193,7 +196,7 @@ internal fun BookCoverSheet(
             Box(Modifier.weight(1f, fill = false)) {
                 when {
                     picker.loading -> Box(Modifier.fillMaxWidth().padding(vertical = 36.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = BrandOrange, strokeWidth = 2.5.dp)
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary, strokeWidth = 2.5.dp)
                     }
                     picker.items.isEmpty() -> Text(
                         strings.coverEmpty,
@@ -246,7 +249,7 @@ internal fun BookCoverSheet(
                             .background(Color.Black.copy(alpha = 0.35f))
                             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {},
                         contentAlignment = Alignment.Center,
-                    ) { CircularProgressIndicator(color = BrandOrange, strokeWidth = 2.5.dp) }
+                    ) { CircularProgressIndicator(color = MaterialTheme.colorScheme.primary, strokeWidth = 2.5.dp) }
                 }
             }
         }

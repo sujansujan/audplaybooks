@@ -31,11 +31,11 @@ fun Modifier.iosSheetContainer(
 ): Modifier = this
     .iosSheetTopShadow(isDark)
     .clip(shape)
-    .drawBehind { drawRect(sheetBase(base)) }
-    .iosSheetGlass(shape, base)
+    .drawBehind { drawRect(sheetBase(base, isDark)) }
+    .iosSheetGlass(shape, base, isDark)
 
-/** Панель чуть светлее базы. */
-private fun sheetBase(base: Color): Color = lerp(base, Color.White, 0.045f)
+private fun sheetBase(base: Color, isDark: Boolean): Color =
+    if (isDark) lerp(base, DraculaSurface, 0.35f) else base
 
 /**
  * Мягкая тень парящей панели — нарисованный градиент вокруг кромки, а не нативная тень: широкая
@@ -93,28 +93,22 @@ private fun DrawScope.drawFloatingGlow(isDark: Boolean) {
 fun Modifier.iosSheetGlass(
     shape: Shape,
     base: Color,
+    isDark: Boolean = true,
 ): Modifier = this.drawWithCache {
-    val top = sheetBase(base)
+    val top = sheetBase(base, isDark)
     val gradient = Brush.verticalGradient(
-        0f to lerp(top, Color.White, 0.05f),
+        0f to if (isDark) lerp(top, DraculaSurface, 0.25f) else top,
         1f to top,
     )
-    // Тонкая полупрозрачная светлая окантовка ПО ВСЕМУ периметру, как у референсов: чуть ярче вверху,
-    // к низу слабее, но не гаснет. Одна обводка — широкая размытая полоса под ней (обводка контура в
-    // 9 dp) убрана как дорогая. Обводка центрирована на контуре, а клип панели срезает наружную половину.
     val outline = shape.createOutline(size, layoutDirection, this)
     val rimPath = (outline as? Outline.Generic)?.path ?: Path().apply { addOutline(outline) }
-    // Блик: ярче всего на верхних углах (там линия контура изгибается), по бокам спадает до ровной
-    // окантовки. Прежние 0,8 dp при 15–22% после среза клипом давали ~0,4 dp почти невидимой линии.
+    val rimColor = if (isDark) DraculaOutlineBright else AlucardBorder
     val rim = Brush.verticalGradient(
-        0f to Color.White.copy(alpha = 0.55f),
-        0.10f to Color.White.copy(alpha = 0.30f),
-        0.5f to Color.White.copy(alpha = 0.18f),
-        1f to Color.White.copy(alpha = 0.22f),
+        0f to rimColor.copy(alpha = if (isDark) 0.78f else 0.95f),
+        0.5f to rimColor.copy(alpha = if (isDark) 0.45f else 0.75f),
+        1f to rimColor.copy(alpha = if (isDark) 0.55f else 0.85f),
     )
     onDrawBehind {
-        // Панель уже обрезана по форме (clip выше по цепочке), поэтому градиент заливается обычным
-        // прямоугольником, а не контуром: заливка сложного пути с шейдером на весь лист стоила заметно дороже.
         drawRect(gradient)
         drawPath(rimPath, brush = rim, style = Stroke(width = 1.6.dp.toPx()))
     }

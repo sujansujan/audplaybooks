@@ -376,10 +376,14 @@ internal object PirateBayParser {
     /** Открытые трекеры, которые сайт сам подставляет в magnet. */
     val TRACKERS = listOf(
         "udp://tracker.opentrackr.org:1337/announce",
+        "http://tracker.opentrackr.org:1337/announce",
         "udp://open.stealth.si:80/announce",
         "udp://tracker.torrent.eu.org:451/announce",
         "udp://exodus.desync.com:6969/announce",
         "udp://tracker.openbittorrent.com:6969/announce",
+        "udp://explodie.org:6969/announce",
+        "udp://tracker.tiny-vps.com:6969/announce",
+        "udp://tracker.bittor.pw:1337/announce",
     )
 
     fun parseSearch(body: String, source: SourceId): List<SourceBook> {

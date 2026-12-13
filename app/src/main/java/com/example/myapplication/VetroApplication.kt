@@ -7,6 +7,7 @@ import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import com.example.myapplication.audiobooks.integration.NocturnePeriodicSyncWorker
 import com.example.myapplication.di.audiobookModule
 import com.example.myapplication.di.databaseModule
 import com.example.myapplication.network.di.coreNetworkModule
@@ -28,6 +29,7 @@ class VetroApplication : Application(), SingletonImageLoader.Factory {
                 audiobookModule,
             )
         }
+        NocturnePeriodicSyncWorker.ensureScheduled(this)
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {

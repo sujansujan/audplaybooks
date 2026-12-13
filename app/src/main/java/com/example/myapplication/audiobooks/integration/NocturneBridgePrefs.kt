@@ -1,5 +1,6 @@
 package com.example.myapplication.audiobooks.integration
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -21,11 +22,15 @@ data class PendingNocturneMagnet(
     val coverUrl: String = "",
     val asin: String = "",
     val queuedAtMs: Long = 0L,
+    val forceCellular: Boolean = false,
+    val abbMirror: String = "",
+    val attempts: Int = 0,
+    val lastError: String? = null,
 )
 
 /**
- * Preferences, persistent Wi-Fi queue, Audible ASIN mapping, and ABB mirror configuration
- * for two-way integration with NocturneTXT (`com.plaintext.audible`).
+ * Preferences, persistent download queue, processed/dismissed hash tracking, Audible ASIN mapping,
+ * and ABB mirror configuration for reliable two-way integration with NocturneTXT (`com.plaintext.audible`).
  */
 class NocturneBridgePrefs(private val context: Context) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -33,6 +38,11 @@ class NocturneBridgePrefs(private val context: Context) {
         File(context.filesDir, "audiobooks/nocturne_pending.json"),
         PendingNocturneMagnet.serializer(),
         "NocturnePending",
+    )
+    private val processedStore = JsonMapFileStore(
+        File(context.filesDir, "audiobooks/nocturne_processed.json"),
+        Long.serializer(),
+        "NocturneProcessed",
     )
     private val asinStore = JsonMapFileStore(
         File(context.filesDir, "audiobooks/nocturne_asins.json"),
@@ -115,14 +125,21 @@ class NocturneBridgePrefs(private val context: Context) {
     }
 
     suspend fun enqueuePending(item: PendingNocturneMagnet) {
+        val cleanHash = item.hash.trim().lowercase()
+        if (cleanHash.isEmpty()) return
         pendingStore.ensureLoaded()
-        pendingStore.update { it + (item.hash.lowercase() to item.copy(hash = item.hash.lowercase())) }
+        pendingStore.update { current ->
+            val existing = current[cleanHash]
+            val merged = mergePendingItem(existing, item.copy(hash = cleanHash))
+            current + (cleanHash to merged)
+        }
         _pendingCount.value = pendingStore.value.size
     }
 
     suspend fun removePending(hash: String) {
+        val cleanHash = hash.trim().lowercase()
         pendingStore.ensureLoaded()
-        pendingStore.update { it - hash.lowercase() }
+        pendingStore.update { it - cleanHash }
         _pendingCount.value = pendingStore.value.size
     }
 
@@ -136,6 +153,54 @@ class NocturneBridgePrefs(private val context: Context) {
     suspend fun refreshPendingCount() {
         pendingStore.ensureLoaded()
         _pendingCount.value = pendingStore.value.size
+    }
+
+    suspend fun recordAttemptFailed(hash: String, error: String): Int {
+        val cleanHash = hash.trim().lowercase()
+        pendingStore.ensureLoaded()
+        var newAttempts = 1
+        pendingStore.update { current ->
+            val existing = current[cleanHash] ?: return@update current
+            newAttempts = existing.attempts + 1
+            current + (cleanHash to existing.copy(attempts = newAttempts, lastError = error))
+        }
+        return newAttempts
+    }
+
+    suspend fun markProcessed(hash: String) {
+        val cleanHash = hash.trim().lowercase()
+        if (cleanHash.isEmpty()) return
+        processedStore.ensureLoaded()
+        processedStore.update { it + (cleanHash to System.currentTimeMillis()) }
+    }
+
+    suspend fun unmarkProcessed(hash: String) {
+        val cleanHash = hash.trim().lowercase()
+        if (cleanHash.isEmpty()) return
+        processedStore.ensureLoaded()
+        processedStore.update { it - cleanHash }
+    }
+
+    suspend fun isProcessed(hash: String): Boolean {
+        val cleanHash = hash.trim().lowercase()
+        if (cleanHash.isEmpty()) return false
+        processedStore.ensureLoaded()
+        return processedStore[cleanHash] != null
+    }
+
+    fun sendMagnetAckToNocturne(asin: String, hash: String) {
+        if (!isNocturneInstalled(context)) return
+        val cleanAsin = asin.trim()
+        val cleanHash = hash.trim().lowercase()
+        if (cleanAsin.isEmpty() && cleanHash.isEmpty()) return
+        val intent = Intent(ACTION_NOCTURNE_MAGNET_ACK).apply {
+            setPackage(NOCTURNE_PACKAGE)
+            component = ComponentName(NOCTURNE_PACKAGE, NOCTURNE_EXTERNAL_RECEIVER)
+            addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES or Intent.FLAG_RECEIVER_FOREGROUND)
+            putExtra(EXTRA_ASIN, cleanAsin)
+            putExtra(EXTRA_HASH, cleanHash)
+        }
+        runCatching { context.sendBroadcast(intent) }
     }
 
     suspend fun recordAsin(workId: String, variantId: String, asin: String) {
@@ -167,7 +232,8 @@ class NocturneBridgePrefs(private val context: Context) {
         if (asin.isBlank() && title.isBlank()) return
         val intent = Intent(ACTION_NOCTURNE_EXTERNAL_MARK_READ).apply {
             setPackage(NOCTURNE_PACKAGE)
-            addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
+            component = ComponentName(NOCTURNE_PACKAGE, NOCTURNE_EXTERNAL_RECEIVER)
+            addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES or Intent.FLAG_RECEIVER_FOREGROUND)
             putExtra(EXTRA_ASIN, asin)
             putExtra(EXTRA_TITLE, title)
             putExtra(EXTRA_AUTHORS, authors.joinToString(", "))
@@ -180,8 +246,11 @@ class NocturneBridgePrefs(private val context: Context) {
 
     companion object {
         const val NOCTURNE_PACKAGE = "com.plaintext.audible"
+        const val NOCTURNE_EXTERNAL_RECEIVER = "com.plaintext.audible.worker.ExternalMarkReadReceiver"
         const val ACTION_NOCTURNE_EXTERNAL_MARK_READ = "com.plaintext.audible.ACTION_EXTERNAL_MARK_READ"
+        const val ACTION_NOCTURNE_MAGNET_ACK = "com.plaintext.audible.ACTION_MAGNET_ACK"
         private const val EXTRA_ASIN = "asin"
+        private const val EXTRA_HASH = "hash"
         private const val EXTRA_TITLE = "title"
         private const val EXTRA_AUTHORS = "authors"
         private const val PREFS_NAME = "nocturne_bridge"
@@ -198,6 +267,24 @@ class NocturneBridgePrefs(private val context: Context) {
             "https://audiobookbay.is",
             "https://audiobookbay.li",
         )
+
+        internal fun mergePendingItem(
+            existing: PendingNocturneMagnet?,
+            incoming: PendingNocturneMagnet,
+        ): PendingNocturneMagnet {
+            if (existing == null) return incoming
+            return existing.copy(
+                magnetUri = if (incoming.magnetUri.length >= existing.magnetUri.length) incoming.magnetUri else existing.magnetUri,
+                title = incoming.title.ifBlank { existing.title },
+                authors = incoming.authors.ifBlank { existing.authors },
+                narrators = incoming.narrators.ifBlank { existing.narrators },
+                coverUrl = incoming.coverUrl.ifBlank { existing.coverUrl },
+                asin = incoming.asin.ifBlank { existing.asin },
+                abbMirror = incoming.abbMirror.ifBlank { existing.abbMirror },
+                forceCellular = existing.forceCellular || incoming.forceCellular,
+                attempts = if (incoming.forceCellular) 0 else existing.attempts,
+            )
+        }
 
         fun normalizeMirrorUrl(raw: String): String {
             val trimmed = raw.trim().trimEnd('/')

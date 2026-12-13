@@ -64,4 +64,41 @@ class NocturneBridgeTest {
             list,
         )
     }
+
+    @Test
+    fun `PendingNocturneMagnet round-trips retry metadata and mergePendingItem preserves progress`() {
+        val existing = PendingNocturneMagnet(
+            hash = "0123456789abcdef0123456789abcdef01234567",
+            magnetUri = "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+            title = "Existing Book",
+            authors = "Author One",
+            queuedAtMs = 1_000L,
+            forceCellular = false,
+            attempts = 3,
+            lastError = "Metadata timed out",
+        )
+        val encoded = Json.encodeToString(existing)
+        val decoded = Json.decodeFromString<PendingNocturneMagnet>(encoded)
+        assertEquals(existing, decoded)
+
+        // Incoming sync with richer trackers preserves existing attempt count if background
+        val richerSync = PendingNocturneMagnet(
+            hash = existing.hash,
+            magnetUri = "${existing.magnetUri}&tr=udp://tracker.opentrackr.org:1337/announce",
+            title = "",
+            abbMirror = "https://audiobookbay.is",
+            forceCellular = false,
+        )
+        val mergedBg = NocturneBridgePrefs.mergePendingItem(existing, richerSync)
+        assertEquals(richerSync.magnetUri, mergedBg.magnetUri)
+        assertEquals("Existing Book", mergedBg.title)
+        assertEquals("https://audiobookbay.is", mergedBg.abbMirror)
+        assertEquals(3, mergedBg.attempts)
+
+        // Manual resend resets attempts and elevates forceCellular
+        val manualResend = richerSync.copy(forceCellular = true)
+        val mergedManual = NocturneBridgePrefs.mergePendingItem(mergedBg, manualResend)
+        assertTrue(mergedManual.forceCellular)
+        assertEquals(0, mergedManual.attempts)
+    }
 }

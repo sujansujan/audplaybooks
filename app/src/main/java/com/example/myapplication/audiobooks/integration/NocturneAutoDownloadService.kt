@@ -375,25 +375,36 @@ class NocturneAutoDownloadService : Service() {
             asin: String = "",
             forceCellular: Boolean = false,
         ) {
-            val serviceIntent = Intent(context, NocturneAutoDownloadService::class.java).apply {
-                action = ACTION_AUTO_DOWNLOAD_MAGNET
-                putExtra(EXTRA_MAGNET_URI, magnetUri)
-                putExtra(EXTRA_TITLE, title)
-                putExtra(EXTRA_AUTHORS, authors)
-                putExtra(EXTRA_NARRATORS, narrators)
-                putExtra(EXTRA_COVER_URL, coverUrl)
-                putExtra(EXTRA_ASIN, asin)
-                putExtra(EXTRA_FORCE_CELLULAR, forceCellular)
+            val hash = MagnetTorrentSource.extractInfoHash(magnetUri) ?: return
+            val appCtx = context.applicationContext
+            val label = title.ifBlank { "Audiobook $hash" }
+            CoroutineScope(Dispatchers.IO).launch {
+                val prefs = NocturneBridgePrefs(appCtx)
+                if (forceCellular) {
+                    prefs.unmarkProcessed(hash)
+                }
+                prefs.enqueuePending(
+                    PendingNocturneMagnet(
+                        hash = hash,
+                        magnetUri = magnetUri,
+                        title = label,
+                        authors = authors,
+                        narrators = narrators,
+                        coverUrl = coverUrl,
+                        asin = asin,
+                        queuedAtMs = System.currentTimeMillis(),
+                        forceCellular = forceCellular,
+                    ),
+                )
+                prefs.recordEvent("Queued download: $label")
+                NocturneDownloadWorker.enqueueNow(appCtx, forceCellular = forceCellular || !prefs.isWifiOnly())
             }
-            ContextCompat.startForegroundService(context, serviceIntent)
         }
 
         fun flushPending(context: Context, forceCellular: Boolean = false) {
-            val serviceIntent = Intent(context, NocturneAutoDownloadService::class.java).apply {
-                action = ACTION_FLUSH_PENDING
-                putExtra(EXTRA_FORCE_CELLULAR, forceCellular)
-            }
-            ContextCompat.startForegroundService(context, serviceIntent)
+            val appCtx = context.applicationContext
+            val wifiOnly = !forceCellular && NocturneBridgePrefs(appCtx).isWifiOnly()
+            NocturneDownloadWorker.enqueueNow(appCtx, forceCellular = !wifiOnly)
         }
     }
 }

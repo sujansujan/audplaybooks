@@ -4,6 +4,7 @@ import androidx.media3.common.util.UnstableApi
 import com.example.myapplication.audiobooks.data.local.AudiobookStorageFolder
 import com.example.myapplication.audiobooks.data.local.SharedFolderSource
 import com.example.myapplication.audiobooks.domain.model.WorkId
+import com.example.myapplication.audiobooks.integration.NocturneBridgePrefs
 import com.example.myapplication.audiobooks.playback.AudiobookDownloadManager
 import com.example.myapplication.audiobooks.ui.AudiobookPlayerState
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +21,7 @@ class AudiobookDeleter(
     private val sharedFolderSource: SharedFolderSource,
     private val storageFolder: AudiobookStorageFolder,
     private val playerState: AudiobookPlayerState,
+    private val bridgePrefs: NocturneBridgePrefs? = null,
 ) {
     suspend fun deleteBook(workId: WorkId, deleteLocalFiles: Boolean = true) {
         if (playerState.book?.workId == workId) {
@@ -32,6 +34,15 @@ class AudiobookDeleter(
             }
         }
         val variants = repository.variantIdsOfWork(workId)
+        for (vid in variants) {
+            if (vid.value.startsWith("magnet:")) {
+                val hash = vid.value.removePrefix("magnet:").trim().lowercase()
+                if (hash.isNotEmpty()) {
+                    bridgePrefs?.markProcessed(hash)
+                    bridgePrefs?.removePending(hash)
+                }
+            }
+        }
         if (deleteLocalFiles) {
             for (vid in variants) {
                 when {

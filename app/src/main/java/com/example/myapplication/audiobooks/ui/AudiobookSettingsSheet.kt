@@ -66,8 +66,9 @@ import java.util.Date
 import java.util.Locale
 import com.example.myapplication.audiobooks.data.local.AudiobookStorageFolder
 import com.example.myapplication.audiobooks.data.local.SharedFolderSource
-import com.example.myapplication.audiobooks.integration.NocturneAutoDownloadService
 import com.example.myapplication.audiobooks.integration.NocturneBridgePrefs
+import com.example.myapplication.audiobooks.integration.NocturneContentProviderSync
+import com.example.myapplication.audiobooks.integration.NocturneDownloadWorker
 import com.example.myapplication.audiobooks.playback.AudiobookDownloadManager
 import com.example.myapplication.data.local.AppTheme
 import com.example.myapplication.data.local.AppThemePrefs
@@ -127,6 +128,7 @@ fun AudiobookSettingsSheet(
 
     var totalBytes by remember { mutableLongStateOf(downloadManager.totalStorageBytes()) }
     var nocturneInstalled by remember { mutableStateOf(NocturneBridgePrefs.isNocturneInstalled(context)) }
+    var syncingNocturne by remember { mutableStateOf(false) }
     var backupInfo by remember { mutableStateOf(backupManager.existingBackupInfo()) }
     var backupBusy by remember { mutableStateOf(false) }
 
@@ -308,7 +310,7 @@ fun AudiobookSettingsSheet(
                         )
                         Button(
                             onClick = {
-                                NocturneAutoDownloadService.flushPending(context, forceCellular = true)
+                                NocturneDownloadWorker.enqueueNow(context, forceCellular = true)
                                 MiniNotif.show(context, "Starting queued NocturneTXT downloads…")
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = primary, contentColor = onPrimary),
@@ -317,6 +319,39 @@ fun AudiobookSettingsSheet(
                         ) {
                             Text("Download Now", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         }
+                    }
+                }
+                if (nocturneInstalled) {
+                    OutlinedButton(
+                        enabled = !syncingNocturne,
+                        onClick = {
+                            syncingNocturne = true
+                            scope.launch {
+                                val added = NocturneContentProviderSync.pullAndSchedule(
+                                    context = context,
+                                    bridgePrefs = nocturnePrefs,
+                                    downloadManager = downloadManager,
+                                    repository = repository,
+                                    forceCellular = !wifiOnly,
+                                )
+                                syncingNocturne = false
+                                MiniNotif.show(
+                                    context,
+                                    if (added > 0) "Synced $added release(s) from NocturneTXT"
+                                    else "No new NocturneTXT releases pending",
+                                )
+                            }
+                        },
+                        shape = CircleShape,
+                        border = outlineBorder,
+                        colors = outlinedColors,
+                        modifier = Modifier.defaultMinSize(minHeight = 44.dp),
+                    ) {
+                        Text(
+                            text = if (syncingNocturne) "Syncing…" else "Sync from NocturneTXT",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
                     }
                 }
                 lastEvent?.let { event ->

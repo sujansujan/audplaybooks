@@ -539,7 +539,7 @@ class TorrentEngine(
 
     companion object {
         private const val UPLOAD_LIMIT_BYTES = 64 * 1024
-        private const val MAGNET_TIMEOUT_SEC = 45
+        private const val MAGNET_TIMEOUT_SEC = 90
         private const val REQUEST_TIMEOUT_SEC = 10
         private const val DEFAULT_QUOTA_BYTES = 2L * 1024 * 1024 * 1024
         private const val STREAM_READY_BYTES = 2L * 1024 * 1024

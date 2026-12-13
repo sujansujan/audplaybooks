@@ -164,7 +164,7 @@ val audiobookModule = module {
     }
     single { AudiobookLauncher(androidContext(), get(named(AUDIOBOOK_SOURCES)), get(), get(), get(), get(), get(), downloadManager = get()) }
     single { LocalLibraryImporter(get(), get(), get(), get(named(AUDIOBOOK_SOURCES)), get(), get()) }
-    single { AudiobookDeleter(get(), get(), get(), get(), get()) }
+    single { AudiobookDeleter(get(), get(), get(), get(), get(), get()) }
 
     viewModel { BooksHomeViewModel(get(), get(), get(), get(), get(), sharedFolderSource = get(), downloadManager = get(), deleter = get()) }
     viewModel { (source: String, key: String, title: String) ->

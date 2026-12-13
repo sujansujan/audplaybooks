@@ -51,9 +51,12 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.common.util.UnstableApi
+import com.example.myapplication.audiobooks.data.AudiobookRepository
 import com.example.myapplication.audiobooks.integration.NocturneAutoDownloadService
 import com.example.myapplication.audiobooks.integration.NocturneBridgePrefs
-import com.example.myapplication.audiobooks.integration.NocturnePendingFlushWorker
+import com.example.myapplication.audiobooks.integration.NocturneContentProviderSync
+import com.example.myapplication.audiobooks.integration.NocturneDownloadWorker
+import com.example.myapplication.audiobooks.integration.NocturnePeriodicSyncWorker
 import com.example.myapplication.audiobooks.playback.AudiobookDownloadManager
 import com.example.myapplication.audiobooks.playback.DownloadStatus
 import com.example.myapplication.audiobooks.playback.NetworkState
@@ -103,8 +106,11 @@ private enum class HomeTab {
 class MainActivity : FragmentActivity() {
     private val settingsStore: DataStore<Preferences> by inject(named("settings"))
     private val nocturnePrefs: NocturneBridgePrefs by inject()
+    private val audiobookRepository: AudiobookRepository by inject()
+    private val downloadManager: AudiobookDownloadManager by inject()
     private val pendingOpenRoute = MutableStateFlow<BookRoute?>(null)
     private val requestedTab = MutableStateFlow<HomeTab?>(null)
+    private var lastNocturnePullAtMs = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -348,13 +354,27 @@ class MainActivity : FragmentActivity() {
 
     override fun onResume() {
         super.onResume()
+        NocturnePeriodicSyncWorker.ensureScheduled(this)
         lifecycleScope.launch {
             nocturnePrefs.refreshPendingCount()
-            if (nocturnePrefs.pendingCount.value > 0) {
+            val now = android.os.SystemClock.elapsedRealtime()
+            val added = if (now - lastNocturnePullAtMs >= 30_000L) {
+                lastNocturnePullAtMs = now
+                NocturneContentProviderSync.pullAndSchedule(
+                    context = this@MainActivity,
+                    bridgePrefs = nocturnePrefs,
+                    downloadManager = downloadManager,
+                    repository = audiobookRepository,
+                    forceCellular = false,
+                )
+            } else 0
+            if (added > 0) {
+                MiniNotif.show(this@MainActivity, "Synced $added release(s) from NocturneTXT")
+            } else if (nocturnePrefs.pendingCount.value > 0) {
                 if (NetworkState.isUnmeteredWifi(this@MainActivity)) {
-                    NocturneAutoDownloadService.flushPending(this@MainActivity)
+                    NocturneDownloadWorker.enqueueNow(this@MainActivity, forceCellular = false)
                 } else {
-                    NocturnePendingFlushWorker.scheduleOnWifi(this@MainActivity)
+                    NocturneDownloadWorker.enqueueOnWifi(this@MainActivity)
                 }
             }
         }

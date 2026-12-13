@@ -66,170 +66,185 @@ class NocturneDownloadWorker(
         val pending = bridgePrefs.allPending()
         if (pending.isEmpty()) return Result.success()
 
-        // Try elevating to foreground when permitted (ignore ForegroundServiceStartNotAllowedException).
-        runCatching {
-            setForeground(
-                createForegroundInfo(
-                    title = "Preparing NocturneTXT download",
-                    body = pending.first().title.ifBlank { "Audiobook" },
-                    pct = 0,
-                    indeterminate = true,
-                ),
-            )
-        }
+        updateProgressNotification(
+            title = "Preparing NocturneTXT download",
+            body = pending.first().title.ifBlank { "Audiobook" },
+            pct = 0,
+            indeterminate = true,
+        )
 
         var needsRetry = false
         var needsWifiSchedule = false
 
-        for (item in pending) {
-            val hash = item.hash.lowercase()
-            val label = item.title.ifBlank { "Audiobook $hash" }
+        try {
+            for (item in pending) {
+                val hash = item.hash.lowercase()
+                val label = item.title.ifBlank { "Audiobook $hash" }
 
-            if (!item.forceCellular && !bridgePrefs.isAutoDownloadEnabled()) {
-                bridgePrefs.recordEvent("Auto-download paused: $label")
-                continue
-            }
+                if (!item.forceCellular && !bridgePrefs.isAutoDownloadEnabled()) {
+                    bridgePrefs.recordEvent("Auto-download paused: $label")
+                    continue
+                }
 
-            if (!item.forceCellular && bridgePrefs.isWifiOnly() && !NetworkState.isUnmeteredWifi(applicationContext)) {
-                bridgePrefs.recordEvent("Queued for Wi-Fi: $label")
-                needsWifiSchedule = true
-                postNotification(
-                    id = notifIdFor(hash),
-                    title = "Queued for Wi-Fi: $label",
-                    text = "Will auto-download once connected to Wi-Fi",
-                    source = "magnet",
-                    key = hash,
-                    bookTitle = label,
-                    coverUrl = item.coverUrl,
-                )
-                continue
-            }
-
-            val existingStatus = downloadManager.downloads.value["magnet:$hash"]?.status
-            if (existingStatus == DownloadStatus.COMPLETED) {
-                bridgePrefs.removePending(hash)
-                bridgePrefs.markProcessed(hash)
-                bridgePrefs.sendMagnetAckToNocturne(item.asin, hash)
-                bridgePrefs.recordEvent("Ready to play: $label")
-                continue
-            }
-
-            bridgePrefs.recordEvent("Resolving metadata: $label")
-            runCatching {
-                setForeground(createForegroundInfo("Resolving torrent metadata", label, 0, indeterminate = true))
-            }
-
-            val authorsList = item.authors.split(',').map { it.trim() }.filter { it.isNotBlank() }
-            val narratorsList = item.narrators.split(',').map { it.trim() }.filter { it.isNotBlank() }
-            val details = runCatching {
-                magnetSource.importMagnetOrHash(
-                    rawInput = item.magnetUri,
-                    titleOverride = item.title.takeIf { it.isNotBlank() },
-                    authorsOverride = authorsList,
-                    narratorsOverride = narratorsList,
-                    coverUrlOverride = item.coverUrl.takeIf { it.isNotBlank() },
-                )
-            }.getOrNull()
-
-            if (details == null) {
-                val attempts = bridgePrefs.recordAttemptFailed(hash, "Metadata timed out")
-                if (attempts >= MAX_METADATA_ATTEMPTS) {
-                    bridgePrefs.removePending(hash)
-                    bridgePrefs.recordEvent("Gave up after $attempts attempts: $label")
+                if (!item.forceCellular && bridgePrefs.isWifiOnly() && !NetworkState.isUnmeteredWifi(applicationContext)) {
+                    bridgePrefs.recordEvent("Queued for Wi-Fi: $label")
+                    needsWifiSchedule = true
                     postNotification(
                         id = notifIdFor(hash),
-                        title = "Metadata unavailable: $label",
-                        text = "No peers found after $attempts tries — tap Sync or Download Now to retry",
+                        title = "Queued for Wi-Fi: $label",
+                        text = "Will auto-download once connected to Wi-Fi",
                         source = "magnet",
                         key = hash,
                         bookTitle = label,
                         coverUrl = item.coverUrl,
                     )
-                } else {
-                    bridgePrefs.recordEvent("Retrying metadata (#$attempts): $label")
-                    needsRetry = true
+                    continue
                 }
-                continue
-            }
 
-            val opened = repository.saveOpened(magnetSource, details)
-            repository.setInLibrary(opened.workId, true)
-            if (item.asin.isNotBlank()) {
-                bridgePrefs.recordAsin(opened.workId.value, opened.variantId.value, item.asin)
-            }
-            downloadManager.startDownload(opened.variantId, opened.workId, pinFullBook = true)
-            bridgePrefs.recordEvent("Downloading: ${details.book.title}")
-
-            val vid = opened.variantId.value
-            var lastNotifMs = 0L
-            val finalState = withTimeoutOrNull(SLICE_TIMEOUT_MS) {
-                downloadManager.downloads.first { map ->
-                    val s = map[vid]
-                    if (s != null && s.status == DownloadStatus.DOWNLOADING) {
-                        val now = System.currentTimeMillis()
-                        if (now - lastNotifMs >= 1_500L) {
-                            lastNotifMs = now
-                            runCatching {
-                                setForeground(
-                                    createForegroundInfo(
-                                        title = "Downloading ${(s.progress * 100).toInt()}%",
-                                        body = details.book.title,
-                                        pct = (s.progress * 100).toInt().coerceIn(0, 100),
-                                        indeterminate = false,
-                                    ),
-                                )
-                            }
-                        }
-                    }
-                    s != null && (
-                        s.status == DownloadStatus.COMPLETED ||
-                            s.status == DownloadStatus.FAILED ||
-                            s.status == DownloadStatus.PAUSED
-                        )
-                }[vid]
-            }
-
-            when (finalState?.status) {
-                DownloadStatus.COMPLETED -> {
+                val existingStatus = downloadManager.downloads.value["magnet:$hash"]?.status
+                if (existingStatus == DownloadStatus.COMPLETED) {
                     bridgePrefs.removePending(hash)
                     bridgePrefs.markProcessed(hash)
                     bridgePrefs.sendMagnetAckToNocturne(item.asin, hash)
-                    bridgePrefs.recordEvent("Ready to play: ${details.book.title}")
-                    postNotification(
-                        id = notifIdFor(hash),
-                        title = "Ready to Play: ${details.book.title}",
-                        text = "Downloaded offline in your shared folder",
-                        source = "magnet",
-                        key = hash,
-                        bookTitle = details.book.title,
-                        coverUrl = details.book.coverUrl.orEmpty(),
+                    bridgePrefs.recordEvent("Ready to play: $label")
+                    continue
+                }
+
+                bridgePrefs.recordEvent("Resolving metadata: $label")
+                updateProgressNotification("Resolving torrent metadata", label, 0, indeterminate = true)
+
+                val authorsList = item.authors.split(',').map { it.trim() }.filter { it.isNotBlank() }
+                val narratorsList = item.narrators.split(',').map { it.trim() }.filter { it.isNotBlank() }
+                val details = runCatching {
+                    magnetSource.importMagnetOrHash(
+                        rawInput = item.magnetUri,
+                        titleOverride = item.title.takeIf { it.isNotBlank() },
+                        authorsOverride = authorsList,
+                        narratorsOverride = narratorsList,
+                        coverUrlOverride = item.coverUrl.takeIf { it.isNotBlank() },
                     )
-                }
-                DownloadStatus.PAUSED -> {
-                    bridgePrefs.removePending(hash)
-                }
-                DownloadStatus.FAILED -> {
-                    val attempts = bridgePrefs.recordAttemptFailed(hash, "Download failed")
+                }.getOrNull()
+
+                if (details == null) {
+                    val attempts = bridgePrefs.recordAttemptFailed(hash, "Metadata timed out")
                     if (attempts >= MAX_METADATA_ATTEMPTS) {
                         bridgePrefs.removePending(hash)
-                        bridgePrefs.recordEvent("Download failed: ${details.book.title}")
+                        bridgePrefs.recordEvent("Gave up after $attempts attempts: $label")
+                        postNotification(
+                            id = notifIdFor(hash),
+                            title = "Metadata unavailable: $label",
+                            text = "No peers found after $attempts tries — tap Sync or Download Now to retry",
+                            source = "magnet",
+                            key = hash,
+                            bookTitle = label,
+                            coverUrl = item.coverUrl,
+                        )
                     } else {
-                        bridgePrefs.recordEvent("Retrying download (#$attempts): ${details.book.title}")
+                        bridgePrefs.recordEvent("Retrying metadata (#$attempts): $label")
+                        needsRetry = true
+                    }
+                    continue
+                }
+
+                val opened = repository.saveOpened(magnetSource, details)
+                repository.setInLibrary(opened.workId, true)
+                if (item.asin.isNotBlank()) {
+                    bridgePrefs.recordAsin(opened.workId.value, opened.variantId.value, item.asin)
+                }
+                downloadManager.startDownload(opened.variantId, opened.workId, pinFullBook = true)
+                bridgePrefs.recordEvent("Downloading: ${details.book.title}")
+
+                val vid = opened.variantId.value
+                var lastNotifMs = 0L
+                val finalState = withTimeoutOrNull(SLICE_TIMEOUT_MS) {
+                    downloadManager.downloads.first { map ->
+                        val s = map[vid]
+                        if (s != null && s.status == DownloadStatus.DOWNLOADING) {
+                            val now = System.currentTimeMillis()
+                            if (now - lastNotifMs >= 1_500L) {
+                                lastNotifMs = now
+                                updateProgressNotification(
+                                    title = "Downloading ${(s.progress * 100).toInt()}%",
+                                    body = details.book.title,
+                                    pct = (s.progress * 100).toInt().coerceIn(0, 100),
+                                    indeterminate = false,
+                                )
+                            }
+                        }
+                        s != null && (
+                            s.status == DownloadStatus.COMPLETED ||
+                                s.status == DownloadStatus.FAILED ||
+                                s.status == DownloadStatus.PAUSED
+                            )
+                    }[vid]
+                }
+
+                when (finalState?.status) {
+                    DownloadStatus.COMPLETED -> {
+                        bridgePrefs.removePending(hash)
+                        bridgePrefs.markProcessed(hash)
+                        bridgePrefs.sendMagnetAckToNocturne(item.asin, hash)
+                        bridgePrefs.recordEvent("Ready to play: ${details.book.title}")
+                        postNotification(
+                            id = notifIdFor(hash),
+                            title = "Ready to Play: ${details.book.title}",
+                            text = "Downloaded offline in your shared folder",
+                            source = "magnet",
+                            key = hash,
+                            bookTitle = details.book.title,
+                            coverUrl = details.book.coverUrl.orEmpty(),
+                        )
+                    }
+                    DownloadStatus.PAUSED -> {
+                        bridgePrefs.removePending(hash)
+                    }
+                    DownloadStatus.FAILED -> {
+                        val attempts = bridgePrefs.recordAttemptFailed(hash, "Download failed")
+                        if (attempts >= MAX_METADATA_ATTEMPTS) {
+                            bridgePrefs.removePending(hash)
+                            bridgePrefs.recordEvent("Download failed: ${details.book.title}")
+                        } else {
+                            bridgePrefs.recordEvent("Retrying download (#$attempts): ${details.book.title}")
+                            needsRetry = true
+                        }
+                    }
+                    else -> {
+                        Log.d(TAG, "Slice timeout for ${details.book.title}; scheduling continuation")
                         needsRetry = true
                     }
                 }
-                else -> {
-                    // WorkManager slice elapsed while download continues — resume in next slice.
-                    Log.d(TAG, "Slice timeout for ${details.book.title}; scheduling continuation")
-                    needsRetry = true
-                }
             }
+        } finally {
+            cancelProgressNotification()
         }
 
         if (needsWifiSchedule) {
             enqueueOnWifi(applicationContext)
         }
         return if (needsRetry) Result.retry() else Result.success()
+    }
+
+    private fun updateProgressNotification(title: String, body: String, pct: Int, indeterminate: Boolean) {
+        runCatching {
+            val nm = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val notif = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_launcher_monochrome)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setOnlyAlertOnce(true)
+                .setOngoing(true)
+                .setProgress(100, pct, indeterminate)
+                .setContentIntent(mainActivityIntent(null, null, null, null))
+                .build()
+            nm.notify(NOTIF_ID_PROGRESS, notif)
+        }
+    }
+
+    private fun cancelProgressNotification() {
+        runCatching {
+            val nm = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancel(NOTIF_ID_PROGRESS)
+        }
     }
 
     private fun createForegroundInfo(title: String, body: String, pct: Int, indeterminate: Boolean): ForegroundInfo {

@@ -2,6 +2,7 @@ package com.example.myapplication.audiobooks.ui.home
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -30,6 +31,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -81,6 +83,9 @@ import com.example.myapplication.audiobooks.data.LibraryBook
 import com.example.myapplication.audiobooks.playback.AudiobookDownloadManager
 import com.example.myapplication.audiobooks.playback.BookDownloadState
 import com.example.myapplication.audiobooks.playback.DownloadStatus
+import com.example.myapplication.audiobooks.ui.ListeningStatsSheet
+import com.example.myapplication.audiobooks.ui.formatDurationCompact
+import com.example.myapplication.audiobooks.ui.speedAdjustedMs
 import com.example.myapplication.network.AppLanguage
 import com.example.myapplication.ui.shared.mininotif.MiniNotif
 import com.example.myapplication.ui.shared.theme.AppAlertDialog
@@ -133,6 +138,7 @@ fun BooksHomeScreen(
     val importing by vm.importing.collectAsStateWithLifecycle()
     val importProblem by vm.importProblem.collectAsStateWithLifecycle()
     val scanningShared by vm.scanningShared.collectAsStateWithLifecycle()
+    val stats by vm.stats.collectAsStateWithLifecycle()
     val downloadsMap by downloadManager.downloads.collectAsStateWithLifecycle()
 
     var filter by remember { mutableStateOf(LibraryFilter.ALL) }
@@ -140,12 +146,14 @@ fun BooksHomeScreen(
     var groupBySeries by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
     var pendingDeleteBook by remember { mutableStateOf<LibraryBook?>(null) }
+    val statsVisible = remember { MutableTransitionState(false) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 vm.scanSharedFolder()
+                vm.refreshStats()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -290,6 +298,15 @@ fun BooksHomeScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .semantics { heading() },
+                        )
+                        RoundBarButton(
+                            icon = Icons.Rounded.BarChart,
+                            description = "Listening stats",
+                            isDark = isDark,
+                            onClick = {
+                                vm.refreshStats()
+                                statsVisible.targetState = true
+                            },
                         )
                         RoundBarButton(
                             icon = Icons.Rounded.Refresh,
@@ -555,6 +572,23 @@ fun BooksHomeScreen(
                 }
             }
         }
+
+        if (statsVisible.currentState || statsVisible.targetState) {
+            ListeningStatsSheet(
+                visible = statsVisible,
+                stats = stats,
+                onOpenBook = { entry ->
+                    statsVisible.targetState = false
+                    val vid = entry.variantId.orEmpty()
+                    if (vid.startsWith(com.example.myapplication.audiobooks.data.local.LocalFolderSource.PREFIX)) {
+                        onOpenBook(LOCAL_SOURCE_ID, vid, entry.title, entry.coverUrl)
+                    } else if (vid.contains(':')) {
+                        onOpenBook(vid.substringBefore(':'), vid.substringAfter(':'), entry.title, entry.coverUrl)
+                    }
+                },
+                onDismiss = { statsVisible.targetState = false },
+            )
+        }
     }
 }
 
@@ -607,9 +641,14 @@ private fun ContinueBannerCard(
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val remainingStr = item.totalMs?.takeIf { it > 0L }?.let { total ->
+                    val adjLeft = speedAdjustedMs((total - item.globalMs).coerceAtLeast(0L), item.speed)
+                    "${formatDurationCompact(adjLeft)} left"
+                }
                 val sub = listOfNotNull(
                     item.authors.joinToString(", ").takeIf { it.isNotBlank() },
                     strings.chapter(item.chapterIndex.coerceAtLeast(0) + 1),
+                    remainingStr,
                 ).joinToString(" · ")
                 Text(sub, color = muted, fontFamily = SnProFamily, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
@@ -735,11 +774,17 @@ private fun LibraryBookCard(
                     }
                     if (progress != null) {
                         val pct = progress.totalMs?.takeIf { it > 0L }?.let { " · ${(progress.globalMs * 100 / it).coerceIn(0, 100)}%" }.orEmpty()
+                        val left = progress.totalMs?.takeIf { it > 0L }?.let { total ->
+                            val adj = speedAdjustedMs((total - progress.globalMs).coerceAtLeast(0L), progress.speed)
+                            " · ${formatDurationCompact(adj)} left"
+                        }.orEmpty()
                         Text(
-                            text = "${strings.chapter(progress.chapterIndex.coerceAtLeast(0) + 1)}$pct",
+                            text = "${strings.chapter(progress.chapterIndex.coerceAtLeast(0) + 1)}$pct$left",
                             color = muted,
                             fontFamily = SnProFamily,
                             fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
                 }

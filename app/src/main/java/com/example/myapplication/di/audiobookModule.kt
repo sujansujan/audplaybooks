@@ -15,6 +15,7 @@ import com.example.myapplication.audiobooks.data.local.AudiobookStorageFolder
 import com.example.myapplication.audiobooks.data.local.EmbeddedChapterReader
 import com.example.myapplication.audiobooks.data.local.LocalFolderSource
 import com.example.myapplication.audiobooks.data.local.LocalLibraryImporter
+import com.example.myapplication.audiobooks.data.local.ManifestDiskCache
 import com.example.myapplication.audiobooks.data.local.SharedFolderSource
 import com.example.myapplication.audiobooks.data.remote.InternetArchiveSource
 import com.example.myapplication.audiobooks.data.remote.IpaudioWpSource
@@ -115,7 +116,13 @@ val audiobookModule = module {
     }
 
     single { NarrationChain(get(), get(named(AUDIOBOOK_SOURCES)), get(), get()) }
-    single { ManifestResolver(sources = get<List<AudiobookSource>>(named(AUDIOBOOK_SOURCES)) + get<LocalFolderSource>()) }
+    single { ManifestDiskCache(androidContext()) }
+    single {
+        ManifestResolver(
+            sources = get<List<AudiobookSource>>(named(AUDIOBOOK_SOURCES)) + get<LocalFolderSource>(),
+            diskCache = get(),
+        )
+    }
 
     single {
         BookPeopleOverrides(
@@ -160,13 +167,13 @@ val audiobookModule = module {
     single { AudiobookPlayerState() }
     single {
         val ctx = androidContext()
-        AudiobookDownloadManager(ctx, get(), get(), get(), get(), get(), get(), isWifi = { NetworkState.isUnmeteredWifi(ctx) })
+        AudiobookDownloadManager(ctx, get(), get(), get(), get(), get(), get(), isWifi = { NetworkState.isUnmeteredWifi(ctx) }, covers = get())
     }
     single { AudiobookLauncher(androidContext(), get(named(AUDIOBOOK_SOURCES)), get(), get(), get(), get(), get(), downloadManager = get()) }
     single { LocalLibraryImporter(get(), get(), get(), get(named(AUDIOBOOK_SOURCES)), get(), get()) }
     single { AudiobookDeleter(get(), get(), get(), get(), get(), get()) }
 
-    viewModel { BooksHomeViewModel(get(), get(), get(), get(), get(), sharedFolderSource = get(), downloadManager = get(), deleter = get()) }
+    viewModel { BooksHomeViewModel(get(), get(), get(), get(), get(), sharedFolderSource = get(), downloadManager = get(), deleter = get(), covers = get(), resolver = get()) }
     viewModel { (source: String, key: String, title: String) ->
         BookDetailsViewModel(
             source,

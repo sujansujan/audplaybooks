@@ -72,8 +72,8 @@ object AudiobookPlayerFactory {
 
     private const val MIN_BUFFER_MS = 120_000
     private const val MAX_BUFFER_MS = 300_000
-    private const val BUFFER_FOR_PLAYBACK_MS = 1_500
-    private const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 3_000
+    private const val BUFFER_FOR_PLAYBACK_MS = 250
+    private const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 750
 }
 
 @UnstableApi
@@ -102,6 +102,6 @@ private class SilenceAwareRenderers(
         )
 
     private companion object {
-        const val PCM_BUFFER_US = 2_000_000
+        const val PCM_BUFFER_US = 250_000
     }
 }

@@ -16,7 +16,9 @@ import com.example.myapplication.data.local.Audiobook_narration
 import com.example.myapplication.data.local.Audiobook_progress
 import com.example.myapplication.data.local.Audiobook_variant
 import com.example.myapplication.data.local.Audiobook_work
+import com.example.myapplication.data.local.Audiobook_listen_session
 import java.security.MessageDigest
+import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
@@ -522,6 +524,67 @@ class AudiobookRepository(
     }
 
     suspend fun listenedSince(sinceMs: Long): Long = io { q.listenedSince(sinceMs).executeAsOne() }
+
+    suspend fun recordListenSession(
+        narrationId: String,
+        startedAtMs: Long,
+        listenedMs: Long,
+        bookMs: Long,
+        deviceOffline: Boolean,
+    ) = io {
+        if (listenedMs <= 0L) return@io
+        if (q.narrationById(narrationId).executeAsOneOrNull() == null) return@io
+        runCatching {
+            q.insertListenSession(
+                Audiobook_listen_session(
+                    id = UUID.randomUUID().toString(),
+                    narration_id = narrationId,
+                    started_at = startedAtMs,
+                    listened_ms = listenedMs,
+                    book_ms = bookMs,
+                    device_offline = if (deviceOffline) 1L else 0L,
+                ),
+            )
+        }
+    }
+
+    suspend fun listeningStats(nowMs: Long = nowMs()): ListeningStatsSummary = io {
+        val rawSessions = q.listenSessionsSince(0L).executeAsList().map { row ->
+            ListenSessionRecord(startedAtMs = row.started_at, listenedMs = row.listened_ms)
+        }
+        val aggregates = ListeningStatsCalculator.summarizeSessions(rawSessions, nowMs)
+        val progressRows = q.allProgress().executeAsList().sortedByDescending { it.updated_at }
+        var finishedCount = 0
+        var inProgressCount = 0
+        val history = progressRows.mapNotNull { p ->
+            if (p.finished != 0L) finishedCount++ else inProgressCount++
+            val work = q.workById(p.work_id).executeAsOneOrNull() ?: return@mapNotNull null
+            ListeningHistoryEntry(
+                workId = p.work_id,
+                narrationId = p.narration_id,
+                variantId = p.variant_id,
+                title = work.title,
+                authors = decode(work.authors_json),
+                coverUrl = work.cover_url,
+                globalMs = p.global_ms,
+                totalMs = p.total_ms,
+                speed = p.speed.toFloat(),
+                finished = p.finished != 0L,
+                updatedAtMs = p.updated_at,
+            )
+        }
+        ListeningStatsSummary(
+            todayMs = aggregates.todayMs,
+            weekMs = aggregates.weekMs,
+            allTimeMs = aggregates.allTimeMs,
+            currentStreakDays = aggregates.currentStreakDays,
+            longestStreakDays = aggregates.longestStreakDays,
+            finishedBooksCount = finishedCount,
+            inProgressBooksCount = inProgressCount,
+            dailyBuckets = aggregates.dailyBuckets,
+            recentHistory = history,
+        )
+    }
 
     suspend fun variantsOfSource(sourceId: String): List<Pair<VariantId, WorkId>> = io {
         q.variantsBySource(sourceId).executeAsList().map { VariantId(it.variant_id) to WorkId(it.work_id) }

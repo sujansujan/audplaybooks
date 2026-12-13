@@ -97,6 +97,8 @@ class AudiobookPlaybackService : MediaLibraryService() {
     private lateinit var resumptionStore: PlaybackResumptionStore
     private lateinit var sleepTimer: SleepTimerController
     private var sleepRemainingMs = -1L
+    private val listenScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val listenRecorder = ListenSessionRecorder()
     private val recoveryScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var retryingMediaId: String? = null
     /** Звенья цепочки, уже не ответившие для этой озвучки; сбрасывается, когда озвучка сменилась. */
@@ -120,6 +122,7 @@ class AudiobookPlaybackService : MediaLibraryService() {
         override fun run() {
             if (::player.isInitialized && player.isPlaying) {
                 saveAll()
+                flushListenSession(stopSession = false)
                 handler.postDelayed(this, POSITION_SAVE_INTERVAL_MS)
             }
         }
@@ -185,8 +188,11 @@ class AudiobookPlaybackService : MediaLibraryService() {
             sleepTimer.onPlaybackChanged()
             handler.removeCallbacks(updateChapter)
             if (isPlaying) {
+                startOrSwitchListenSession()
                 handler.post(updateChapter)
                 schedulePrefetchRefresh()
+            } else {
+                flushListenSession(stopSession = true)
             }
         }
 
@@ -213,6 +219,11 @@ class AudiobookPlaybackService : MediaLibraryService() {
                 schedulePrefetchRefresh()
             }
             if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
+                if (player.isPlaying) {
+                    startOrSwitchListenSession()
+                } else {
+                    flushListenSession(stopSession = true)
+                }
                 watchFavorite()
                 restoreBookSpeed()
             }
@@ -483,6 +494,7 @@ class AudiobookPlaybackService : MediaLibraryService() {
         failoverJob?.cancel()
         recoveryScope.cancel()
         saveAll()
+        flushListenSession(stopSession = true)
         runCatching { loudnessEnhancer?.release() }
         loudnessEnhancer = null
         runCatching { equalizer?.release() }
@@ -614,6 +626,31 @@ class AudiobookPlaybackService : MediaLibraryService() {
             } finally {
                 applyingSavedSpeed = false
             }
+        }
+    }
+
+    private fun startOrSwitchListenSession() {
+        val narrationId = player.currentMediaItem?.mediaMetadata?.extras?.getString("narrationId") ?: return
+        val totalMs = chapterTimeline?.totalMs ?: player.duration.takeIf { it > 0L } ?: 0L
+        listenRecorder.onStart(narrationId, totalMs, System.currentTimeMillis())?.let(::persistRecordedSession)
+    }
+
+    private fun flushListenSession(stopSession: Boolean) {
+        val now = System.currentTimeMillis()
+        val rec = if (stopSession) listenRecorder.onStop(now) else listenRecorder.onPeriodicFlush(now)
+        rec?.let(::persistRecordedSession)
+    }
+
+    private fun persistRecordedSession(rec: ListenSessionRecorder.RecordedSession) {
+        val offline = !NetworkState.isOnline(this)
+        listenScope.launch {
+            repository.recordListenSession(
+                narrationId = rec.narrationId,
+                startedAtMs = rec.startedAtMs,
+                listenedMs = rec.listenedMs,
+                bookMs = rec.bookMs,
+                deviceOffline = offline,
+            )
         }
     }
 

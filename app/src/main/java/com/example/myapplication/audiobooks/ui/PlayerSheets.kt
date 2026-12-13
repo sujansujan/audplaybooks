@@ -277,7 +277,7 @@ internal fun ColumnScope.SleepTimerSheetContent(
         val book = state.book
         val chapterLeftMin = book?.let {
             val pos = chapterPosition(it, state.timeline, state.trackPositionMs.longValue)
-            pos.durationMs?.let { d -> ceil((d - pos.positionMs).coerceAtLeast(0L) / it.speed / 60_000.0).toInt() }
+            pos.durationMs?.let { d -> ceil(speedAdjustedMs((d - pos.positionMs).coerceAtLeast(0L), it.speed) / 60_000.0).toInt() }
         }
         if (chapterLeftMin != null && chapterLeftMin in 1..MAX_SLEEP_MINUTES) {
             Pill(strings.endOfChapter, selected = false) {

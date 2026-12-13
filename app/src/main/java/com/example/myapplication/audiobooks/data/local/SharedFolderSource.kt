@@ -93,6 +93,13 @@ class SharedFolderSource(
         MediaManifest(variant, meta.tracks, meta.chapters, System.currentTimeMillis(), null)
     }
 
+    suspend fun folderOf(variantId: VariantId): File? = withContext(Dispatchers.IO) {
+        if (!supports(variantId)) return@withContext null
+        val key = variantId.value.removePrefix("$SOURCE_ID:")
+        indexStore.ensureLoaded()
+        indexStore[key]?.let(::File)?.takeIf { it.isDirectory }
+    }
+
     suspend fun deleteFolder(variantId: VariantId): Boolean = withContext(Dispatchers.IO) {
         val key = variantId.value.removePrefix("$SOURCE_ID:")
         if (key == variantId.value) return@withContext false
@@ -237,17 +244,42 @@ class SharedFolderSource(
             startMs = if (currentStart != null && durMs != null) currentStart + durMs else null
         }
 
-        val coverFile = dir.listFiles()?.firstOrNull {
-            it.isFile && it.name.lowercase() in COVER_FILE_NAMES
-        }
+        val images = dir.listFiles()?.filter {
+            it.isFile && it.extension.lowercase() in COVER_EXTENSIONS
+        }.orEmpty()
+        val coverFile = images.firstOrNull { it.name.lowercase() in COVER_FILE_NAMES }
+            ?: images.singleOrNull()
+        val resolvedCover = coverFile?.let { Uri.fromFile(it).toString() }
+            ?: extractEmbeddedCover(dir, files)
         return FolderBookMeta(
             title = albumTitle ?: dir.name,
             authors = listOfNotNull(authorTag),
             narrators = emptyList(),
-            coverUrl = coverFile?.let { Uri.fromFile(it).toString() },
+            coverUrl = resolvedCover,
             tracks = tracks,
             chapters = chapters,
         )
+    }
+
+    private fun extractEmbeddedCover(dir: File, files: List<File>): String? {
+        val coverDir = File(appContext.filesDir, "audiobooks/covers").apply { mkdirs() }
+        val cached = File(coverDir, "shared-${sha1(dir.absolutePath)}.img")
+        if (cached.isFile && cached.length() > 0L) return Uri.fromFile(cached).toString()
+        val picture = files.take(3).firstNotNullOfOrNull { audio ->
+            runCatching {
+                val mmr = MediaMetadataRetriever()
+                try {
+                    mmr.setDataSource(audio.absolutePath)
+                    mmr.embeddedPicture?.takeIf { it.size in 1..MAX_EMBEDDED_ART_BYTES }
+                } finally {
+                    runCatching { mmr.release() }
+                }
+            }.getOrNull()
+        } ?: return null
+        return runCatching {
+            cached.writeBytes(picture)
+            Uri.fromFile(cached).toString()
+        }.getOrNull()
     }
 
     private fun sha1(input: String): String =
@@ -257,6 +289,8 @@ class SharedFolderSource(
 
     companion object {
         const val SOURCE_ID = "shared-dir"
+        private const val MAX_EMBEDDED_ART_BYTES = 8 * 1024 * 1024
+        private val COVER_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp")
         private val COVER_FILE_NAMES = setOf("cover.jpg", "cover.jpeg", "cover.png", "folder.jpg", "folder.png")
     }
 }

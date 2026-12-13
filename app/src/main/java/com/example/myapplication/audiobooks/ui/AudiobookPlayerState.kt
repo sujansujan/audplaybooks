@@ -171,5 +171,23 @@ internal fun formatClock(ms: Long): String {
     else "%d:%02d".format(minutes, seconds % 60)
 }
 
+internal fun speedAdjustedMs(rawMs: Long, speed: Float): Long {
+    val safeSpeed = speed.coerceIn(0.5f, 3.0f)
+    return (rawMs.coerceAtLeast(0L) / safeSpeed).toLong()
+}
+
+internal fun formatDurationCompact(ms: Long): String {
+    if (ms <= 0L) return "0m"
+    val totalMin = (ms + 30_000L) / 60_000L
+    if (totalMin < 1L) return "<1m"
+    val hours = totalMin / 60
+    val mins = totalMin % 60
+    return when {
+        hours > 0 && mins > 0 -> "${hours}h ${mins}m"
+        hours > 0 -> "${hours}h"
+        else -> "${mins}m"
+    }
+}
+
 /** Прыжок короче этого — не «улетел», отменять нечего. */
 internal const val UNDO_SEEK_MIN_JUMP_MS = 20_000L

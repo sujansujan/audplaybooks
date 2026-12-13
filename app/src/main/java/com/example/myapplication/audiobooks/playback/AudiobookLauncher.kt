@@ -7,6 +7,8 @@ import kotlinx.coroutines.CoroutineScope
 import com.example.myapplication.audiobooks.data.NarrationChain
 import android.content.ComponentName
 import android.content.Context
+import android.os.SystemClock
+import android.util.Log
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -160,6 +162,7 @@ class AudiobookLauncher(
         startGlobalMs: Long?,
         startChapter: Int?,
     ) {
+        val startElapsed = SystemClock.elapsedRealtime()
         val items = PlaybackQueueBuilder.build(manifest, book.workId, book.narrationId, title, author, narrator, cover)
         // Продолжаем с места, где остановились в этой озвучке; шкала книги → (трек, смещение).
         val saved = repository.progress(book.narrationId)
@@ -174,8 +177,22 @@ class AudiobookLauncher(
         val (index, offset) = startGlobal?.let { timeline?.toTrack(it) } ?: ((chapterIndex ?: 0).coerceAtMost(manifest.tracks.lastIndex) to 0L)
         val isLocalOnly = book.variantId.value.startsWith("local:") ||
             book.variantId.value.startsWith("${com.example.myapplication.audiobooks.data.local.SharedFolderSource.SOURCE_ID}:")
-        if (!isLocalOnly) {
+        val alreadyDownloaded = downloadManager?.downloads?.value?.get(book.variantId.value)?.status == DownloadStatus.COMPLETED
+        if (!isLocalOnly && !alreadyDownloaded) {
             downloadManager?.startDownload(book.variantId, book.workId, pinFullBook = false)
+        }
+        val live = playerState.controller?.takeIf { it.isConnected }
+        if (live != null) {
+            withContext(Dispatchers.Main.immediate) {
+                live.setMediaItems(items, index, offset)
+                live.prepare()
+                live.play()
+            }
+            Log.i(
+                "AudiobookLauncher",
+                "PlaybackStartMs=${SystemClock.elapsedRealtime() - startElapsed} variant=${book.variantId.value} reusedController=true",
+            )
+            return
         }
         val token = SessionToken(context, ComponentName(context, AudiobookPlaybackService::class.java))
         val future = MediaController.Builder(context, token).buildAsync()
@@ -184,6 +201,10 @@ class AudiobookLauncher(
             controller.setMediaItems(items, index, offset)
             controller.prepare()
             controller.play()
+            Log.i(
+                "AudiobookLauncher",
+                "PlaybackStartMs=${SystemClock.elapsedRealtime() - startElapsed} variant=${book.variantId.value} reusedController=false",
+            )
         } finally {
             MediaController.releaseFuture(future)
         }

@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import com.example.myapplication.audiobooks.data.AudiobookRepository
+import com.example.myapplication.audiobooks.data.BookCoverManager
 import com.example.myapplication.audiobooks.data.local.AudiobookStorageFolder
 import com.example.myapplication.audiobooks.domain.model.MediaManifest
 import com.example.myapplication.audiobooks.domain.model.VariantId
@@ -103,6 +104,7 @@ class AudiobookDownloadManager(
     private val storageFolder: AudiobookStorageFolder,
     private val releaseCache: TorrentReleaseCache? = null,
     private val isWifi: () -> Boolean = { true },
+    private val covers: BookCoverManager? = null,
 ) {
     private data class PlaybackCursor(
         val trackIndex: Int,
@@ -238,9 +240,34 @@ class AudiobookDownloadManager(
     }
 
     fun localTrackFile(variantId: VariantId, trackIndex: Int): File? {
-        val entry = httpStore[variantId.value] ?: return null
-        val path = entry.tracks[trackIndex] ?: return null
-        return File(path).takeIf { it.isFile && it.length() > 0L }
+        val httpEntry = httpStore[variantId.value]
+        if (httpEntry != null) {
+            val path = httpEntry.tracks[trackIndex]
+            if (path != null) {
+                File(path).takeIf { it.isFile && it.length() > 0L }?.let { return it }
+            }
+        }
+        val hash = torrentHashes[variantId.value]
+            ?: variantId.value.removePrefix("magnet:").takeIf {
+                variantId.value.startsWith("magnet:") && it.length == 40
+            }
+            ?: return null
+        val isCompleted = _downloads.value[variantId.value]?.status == DownloadStatus.COMPLETED ||
+            torrents.isMarkedCompleted(hash)
+        if (!isCompleted) return null
+        return torrents.completedTrackFileOnDisk(hash, trackIndex)
+    }
+
+    fun localFolderOf(variantId: VariantId?): File? {
+        if (variantId == null) return null
+        val key = variantId.value
+        httpStore[key]?.folderPath?.let(::File)?.takeIf { it.isDirectory }?.let { return it }
+        val hash = torrentHashes[key]
+            ?: key.removePrefix("magnet:").takeIf { key.startsWith("magnet:") && it.length == 40 }
+        if (hash != null) {
+            torrents.localDirOf(hash)?.let { return it }
+        }
+        return _downloads.value[key]?.localPath?.let(::File)?.takeIf { it.isDirectory }
     }
 
     fun activeHttpTrack(variantId: VariantId, trackIndex: Int): ProgressiveTrackHandle? =
@@ -565,6 +592,7 @@ class AudiobookDownloadManager(
             publishTorrentSnapshot(key, snap, title, author, coverUrl, source, bookKey)
             if (snap.isFinished) {
                 resolver.invalidate(VariantId(key))
+                ensureCoverForCompleted(VariantId(key))
                 break
             }
             if (snap.isPaused) break
@@ -870,6 +898,15 @@ class AudiobookDownloadManager(
                 localPath = bookDir.absolutePath,
             ),
         )
+        ensureCoverForCompleted(variantId)
+    }
+
+    private fun ensureCoverForCompleted(variantId: VariantId) {
+        val mgr = covers ?: return
+        scope.launch {
+            val workId = repository.localBook(variantId)?.opened?.workId ?: return@launch
+            mgr.ensureCover(workId, localFolderOf(variantId))
+        }
     }
 
     private fun shouldThrottleCellular(

@@ -62,10 +62,17 @@ class TorrentEngine(
     private val metaDir = File(root, ".meta").apply { mkdirs() }
     private val pinnedFile = File(root, ".pinned")
     private val pathsFile = File(root, ".paths")
+    private val completedFile = File(root, ".completed")
     private val infos = ConcurrentHashMap<String, TorrentInfo>()
     private val pinnedHashes: MutableSet<String> = ConcurrentHashMap.newKeySet<String>().apply {
         if (pinnedFile.isFile) {
             runCatching { pinnedFile.readLines().map { it.trim().lowercase() }.filter { it.isNotEmpty() } }
+                .getOrNull()?.let(::addAll)
+        }
+    }
+    private val completedHashes: MutableSet<String> = ConcurrentHashMap.newKeySet<String>().apply {
+        if (completedFile.isFile) {
+            runCatching { completedFile.readLines().map { it.trim().lowercase() }.filter { it.isNotEmpty() } }
                 .getOrNull()?.let(::addAll)
         }
     }
@@ -319,10 +326,12 @@ class TorrentEngine(
         metaDir.listFiles()?.forEach { it.delete() }
         infos.clear()
         pinnedHashes.clear()
+        completedHashes.clear()
         pausedHashes.clear()
         scannedHashes.clear()
         savedPaths.clear()
         savePinned()
+        saveCompleted()
         savePaths()
         windowStates.clear()
         windowAudioIndices.clear()
@@ -375,9 +384,11 @@ class TorrentEngine(
     fun deleteTorrent(hash: String) {
         val hex = hash.lowercase()
         pinnedHashes.remove(hex)
+        completedHashes.remove(hex)
         pausedHashes.remove(hex)
         scannedHashes.remove(hex)
         savePinned()
+        saveCompleted()
         runCatching {
             session.find(Sha1Hash.parseHex(hex))?.takeIf { it.isValid }?.let { session.remove(it) }
         }
@@ -393,8 +404,71 @@ class TorrentEngine(
 
     fun savePathOf(hash: String): String? = savedPaths[hash.lowercase()]
 
+    fun localDirOf(hash: String): File? {
+        val hex = hash.lowercase()
+        return savedPaths[hex]?.let(::File)?.takeIf { it.isDirectory }
+            ?: File(root, hex).takeIf { it.isDirectory }
+    }
+
+    fun isMarkedCompleted(hash: String): Boolean = hash.lowercase() in completedHashes
+
+    fun markCompletedIfVerified(hash: String) {
+        val hex = hash.lowercase()
+        if (hex.isNotEmpty() && completedHashes.add(hex)) {
+            saveCompleted()
+        }
+    }
+
+    /**
+     * Fast direct-file lookup by naturally ordered [trackIndex] for verified-completed torrents.
+     * Does not touch libtorrent [session] so offline playback starts immediately.
+     */
+    fun completedTrackFileOnDisk(hash: String, trackIndex: Int): File? {
+        val hex = hash.lowercase()
+        if (hex !in completedHashes) return null
+        val info = cached(hex) ?: return null
+        val files = info.files()
+        val audio = (0 until info.numFiles())
+            .filter { TorrentFiles.isAudio(files.fileName(it)) }
+            .sortedWith { a, b -> NaturalAudioOrder.compare(files.filePath(a), files.filePath(b)) }
+        val fileIndex = audio.getOrNull(trackIndex) ?: return null
+        val expectedSize = files.fileSize(fileIndex)
+        if (expectedSize <= 0L) return null
+        val dir = localDirOf(hex) ?: return null
+        val candidate = File(dir, files.filePath(fileIndex))
+        return candidate.takeIf { it.isFile && it.length() >= expectedSize }
+    }
+
     fun snapshot(hash: String): TorrentDownloadSnapshot? {
         val hex = hash.lowercase()
+        if (hex in completedHashes) {
+            val dir = localDirOf(hex)
+            val info = cached(hex)
+            if (dir != null && info != null) {
+                val files = info.files()
+                val totalAudio = (0 until info.numFiles())
+                    .filter { TorrentFiles.isAudio(files.fileName(it)) }
+                    .sumOf { files.fileSize(it) }
+                val firstFile = (0 until info.numFiles())
+                    .filter { TorrentFiles.isAudio(files.fileName(it)) }
+                    .map { File(dir, files.filePath(it)) }
+                    .firstOrNull { it.isFile && it.length() > 0L }
+                if (totalAudio > 0L && firstFile != null) {
+                    return TorrentDownloadSnapshot(
+                        hash = hex,
+                        downloadedBytes = totalAudio,
+                        totalBytes = totalAudio,
+                        progress = 1f,
+                        downloadRateBytesPerSec = 0,
+                        numPeers = 0,
+                        isFinished = true,
+                        isPaused = false,
+                        streamReady = true,
+                        savePath = dir.absolutePath,
+                    )
+                }
+            }
+        }
         val parsed = runCatching { Sha1Hash.parseHex(hex) }.getOrNull() ?: return null
         val handle = session.find(parsed)?.takeIf { it.isValid }
         if (handle != null) {
@@ -415,8 +489,11 @@ class TorrentEngine(
             } ?: false
             val finished = status.isFinished || (totalWanted > 0L && done >= totalWanted)
             val saveDir = handle.savePath().takeIf { it.isNotBlank() } ?: savedPaths[hex]
-            if (finished && saveDir != null && scannedHashes.add(hex)) {
-                storageFolder?.notifyMediaScanner(File(saveDir))
+            if (finished) {
+                markCompletedIfVerified(hex)
+                if (saveDir != null && scannedHashes.add(hex)) {
+                    storageFolder?.notifyMediaScanner(File(saveDir))
+                }
             }
             val progress = if (totalWanted > 0L) (done.toFloat() / totalWanted.toFloat()).coerceIn(0f, 1f) else status.progress()
             return TorrentDownloadSnapshot(
@@ -443,6 +520,9 @@ class TorrentEngine(
         val onDisk = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }.coerceAtMost(totalAudio)
         if (onDisk <= 0L && hex !in pinnedHashes) return null
         val finished = totalAudio > 0L && onDisk >= totalAudio
+        if (finished) {
+            markCompletedIfVerified(hex)
+        }
         return TorrentDownloadSnapshot(
             hash = hex,
             downloadedBytes = onDisk,
@@ -479,6 +559,13 @@ class TorrentEngine(
         runCatching {
             root.mkdirs()
             pinnedFile.writeText(pinnedHashes.sorted().joinToString("\n"))
+        }
+    }
+
+    private fun saveCompleted() {
+        runCatching {
+            root.mkdirs()
+            completedFile.writeText(completedHashes.sorted().joinToString("\n"))
         }
     }
 

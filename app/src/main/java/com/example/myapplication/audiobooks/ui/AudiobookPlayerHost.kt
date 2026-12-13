@@ -1063,12 +1063,16 @@ private fun FullPlayerContent(
                 val overallTotal = state.timeline?.totalMs?.takeIf { it > 0L }
                 val overallLabel = if (overallTotal != null && nowGlobal != null) {
                     val pct = ((nowGlobal.toFloat() / overallTotal) * 100).toInt().coerceIn(0, 100)
-                    "Book $pct% · ${formatClock((overallTotal - nowGlobal).coerceAtLeast(0L))} left"
+                    val adjLeft = speedAdjustedMs((overallTotal - nowGlobal).coerceAtLeast(0L), book.speed)
+                    "Book $pct% · ${formatClock(adjLeft)} left"
                 } else ""
                 Text(overallLabel, color = muted, fontFamily = SnProFamily, fontSize = 11.sp)
             }
             Spacer(Modifier.weight(1f))
-            val remainStr = pos.durationMs?.let { dur -> "-${formatClock((dur - shown).coerceAtLeast(0L))}" }.orEmpty()
+            val remainStr = pos.durationMs?.let { dur ->
+                val adjRemain = speedAdjustedMs((dur - shown).coerceAtLeast(0L), book.speed)
+                "-${formatClock(adjRemain)}"
+            }.orEmpty()
             Text(remainStr, color = muted, fontFamily = SnProFamily, fontWeight = FontWeight.Medium, fontSize = 12.sp)
         }
 

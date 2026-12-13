@@ -6,17 +6,22 @@ import androidx.lifecycle.viewModelScope
 import androidx.media3.common.util.UnstableApi
 import com.example.myapplication.audiobooks.data.AudiobookDeleter
 import com.example.myapplication.audiobooks.data.AudiobookRepository
+import com.example.myapplication.audiobooks.data.BookCoverManager
 import com.example.myapplication.audiobooks.data.BooksCatalog
 import com.example.myapplication.audiobooks.data.CachedBook
 import com.example.myapplication.audiobooks.data.CachedShelf
 import com.example.myapplication.audiobooks.data.CatalogShelf
 import com.example.myapplication.audiobooks.data.ContinueItem
 import com.example.myapplication.audiobooks.data.LibraryBook
+import com.example.myapplication.audiobooks.data.ListeningStatsSummary
 import com.example.myapplication.audiobooks.data.OpenedBook
 import com.example.myapplication.audiobooks.data.local.LocalLibraryImporter
 import com.example.myapplication.audiobooks.data.local.SharedFolderSource
+import com.example.myapplication.audiobooks.domain.source.ManifestResolver
 import com.example.myapplication.audiobooks.playback.AudiobookDownloadManager
 import com.example.myapplication.audiobooks.playback.AudiobookLauncher
+import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -24,6 +29,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 /** Дом «Книги»: «Продолжить» из БД, витрина и полки из кэша каталога с обновлением в фоне. */
 @UnstableApi
@@ -36,13 +43,32 @@ class BooksHomeViewModel(
     private val sharedFolderSource: SharedFolderSource? = null,
     private val downloadManager: AudiobookDownloadManager? = null,
     private val deleter: AudiobookDeleter? = null,
+    private val covers: BookCoverManager? = null,
+    private val resolver: ManifestResolver? = null,
 ) : ViewModel() {
 
     private val _scanningShared = MutableStateFlow(false)
     val scanningShared: StateFlow<Boolean> = _scanningShared.asStateFlow()
 
+    private val _stats = MutableStateFlow<ListeningStatsSummary?>(null)
+    val stats: StateFlow<ListeningStatsSummary?> = _stats.asStateFlow()
+
+    private val coverSemaphore = Semaphore(2)
+    private var prewarmedVariant: String? = null
+
     init {
         viewModelScope.launch { scanSharedFolder() }
+        refreshStats()
+    }
+
+    fun refreshStats() {
+        viewModelScope.launch {
+            runSuspendCatching { repository.listeningStats() }
+                .onSuccess { summary ->
+                    _stats.value = summary
+                    _weekListenedMs.value = summary.weekMs
+                }
+        }
     }
 
     fun scanSharedFolder() {
@@ -54,6 +80,7 @@ class BooksHomeViewModel(
                     downloadManager?.pruneDeletedFromDisk()
                     val managed = downloadManager?.trackedLocalPaths().orEmpty()
                     sharedFolderSource?.scanAndImport(repository, managed)
+                    ensureMissingCovers(library.value.orEmpty())
                 }
             } finally {
                 _scanningShared.value = false
@@ -76,6 +103,46 @@ class BooksHomeViewModel(
      */
     val library: StateFlow<List<LibraryBook>?> = repository.library()
         .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    init {
+        viewModelScope.launch {
+            library.collect { list ->
+                if (!list.isNullOrEmpty()) {
+                    ensureMissingCovers(list)
+                }
+            }
+        }
+        viewModelScope.launch {
+            continueItems.collect { list ->
+                val vid = list.firstOrNull()?.variantId ?: return@collect
+                if (prewarmedVariant != vid.value) {
+                    prewarmedVariant = vid.value
+                    viewModelScope.launch(Dispatchers.IO) {
+                        runSuspendCatching { resolver?.manifest(vid) }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun ensureMissingCovers(books: List<LibraryBook>) {
+        val mgr = covers ?: return
+        val missing = books.filter { b ->
+            val url = b.coverUrl
+            url.isNullOrBlank() || (url.startsWith("file:", ignoreCase = true) &&
+                runCatching { android.net.Uri.parse(url).path?.let(::File)?.isFile != true }.getOrDefault(true))
+        }
+        if (missing.isEmpty()) return
+        for (book in missing) {
+            viewModelScope.launch(Dispatchers.IO) {
+                coverSemaphore.withPermit {
+                    val dir = downloadManager?.localFolderOf(book.variantId)
+                        ?: book.variantId?.let { sharedFolderSource?.folderOf(it) }
+                    mgr.ensureCover(book.workId, dir)
+                }
+            }
+        }
+    }
 
     /** Сколько папок сейчас добавляется (0 — ничего): для строки «Добавляю…» под заголовком. */
     private val _importing = MutableStateFlow(0)

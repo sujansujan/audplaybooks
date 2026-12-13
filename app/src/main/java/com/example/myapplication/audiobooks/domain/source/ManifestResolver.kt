@@ -1,6 +1,7 @@
 package com.example.myapplication.audiobooks.domain.source
 
 import com.example.myapplication.utils.runSuspendCatching
+import com.example.myapplication.audiobooks.data.local.ManifestDiskCache
 import com.example.myapplication.audiobooks.domain.model.AudioTrack
 import com.example.myapplication.audiobooks.domain.model.Chapter
 import com.example.myapplication.audiobooks.domain.model.MediaManifest
@@ -26,38 +27,55 @@ fun interface ChapterOverride {
 class ManifestResolver(
     private val sources: List<ManifestSource>,
     private val chapterOverride: ChapterOverride? = null,
+    private val diskCache: ManifestDiskCache? = null,
     private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
     private val lock = Mutex()
     private val manifests = mutableMapOf<VariantId, MediaManifest>()
 
-    suspend fun put(manifest: MediaManifest) = lock.withLock {
+    suspend fun put(manifest: MediaManifest) {
         validate(manifest)
-        manifests[manifest.variant] = manifest
+        lock.withLock {
+            manifests[manifest.variant] = manifest
+        }
+        diskCache?.put(manifest)
     }
 
-    suspend fun invalidate(variant: VariantId) = lock.withLock {
-        manifests.remove(variant)
+    suspend fun invalidate(variant: VariantId) {
+        lock.withLock {
+            manifests.remove(variant)
+        }
+        diskCache?.remove(variant)
     }
 
     suspend fun manifest(variant: VariantId): MediaManifest = overlay(rawManifest(variant))
 
     /** Манифест как его отдал источник — без принятых пользователем глав. */
     suspend fun rawManifest(variant: VariantId): MediaManifest = lock.withLock {
-        manifests[variant]?.takeIf(::isFresh) ?: run {
-            val source = sources.firstOrNull { it.supports(variant) }
-                ?: error("No manifest source for variant")
-            source.refresh(variant).also {
-                validate(it)
-                require(it.variant == variant) { "Manifest belongs to another variant" }
-                manifests[variant] = it
+        manifests[variant]?.takeIf(::isFresh)
+            ?: diskCache?.get(variant)?.also { cached ->
+                validate(cached)
+                manifests[variant] = cached
             }
-        }
+            ?: run {
+                val source = sources.firstOrNull { it.supports(variant) }
+                    ?: error("No manifest source for variant")
+                source.refresh(variant).also {
+                    validate(it)
+                    require(it.variant == variant) { "Manifest belongs to another variant" }
+                    manifests[variant] = it
+                    diskCache?.put(it)
+                }
+            }
     }
 
     suspend fun resolve(variant: VariantId, trackIndex: Int): AudioTrack = lock.withLock {
         require(trackIndex >= 0)
         val cached = manifests[variant]?.takeIf(::isFresh)
+            ?: diskCache?.get(variant)?.also { loaded ->
+                validate(loaded)
+                manifests[variant] = loaded
+            }
         val manifest = cached ?: run {
             val source = sources.firstOrNull { it.supports(variant) }
                 ?: error("No manifest source for variant")
@@ -65,6 +83,7 @@ class ManifestResolver(
                 validate(it)
                 require(it.variant == variant) { "Manifest belongs to another variant" }
                 manifests[variant] = it
+                diskCache?.put(it)
             }
         }
         manifest.tracks.getOrNull(trackIndex)

@@ -71,6 +71,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.coerceAtMost
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.snapshotFlow
@@ -84,6 +85,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -123,6 +127,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.example.myapplication.audiobooks.AudiobookFeatureGate
 import com.example.myapplication.audiobooks.data.AudiobookRepository
+import com.example.myapplication.audiobooks.data.PositionHistoryStore
 import com.example.myapplication.audiobooks.domain.model.TrackUriCodec
 import com.example.myapplication.audiobooks.domain.source.AudiobookSource
 import com.example.myapplication.audiobooks.domain.source.ManifestResolver
@@ -186,33 +191,63 @@ fun AudiobookPlayerHost(language: AppLanguage = AppLanguage.EN, modifier: Modifi
     if (!gate.enabled && !BuildConfig.DEBUG) return
 
     val context = LocalContext.current.applicationContext
+    val lifecycleOwner = LocalLifecycleOwner.current
     val resolver: ManifestResolver = koinInject()
     val downloadManager: AudiobookDownloadManager = koinInject()
     val state: AudiobookPlayerState = koinInject()
     val repository: AudiobookRepository = koinInject()
     val launcher: AudiobookLauncher = koinInject()
+    val positionHistory: PositionHistoryStore = koinInject()
     val koin = getKoin()
     val sources = remember { koin.get<List<AudiobookSource>>(named(AUDIOBOOK_SOURCES)) }
     val search: AudiobookSearch = koinInject()
     val strings = remember(language) { playerStrings(language) }
     val scope = rememberCoroutineScope()
     val view = LocalView.current
-    // Куда окно едет, а не где оно сейчас: жест назад и перетаскивание проводят value через
-    // середину, и флаг «полный» не должен от этого выключать сам жест (иначе короткий бросок
-    // отменялся и окно возвращалось в полный размер).
-    // Saveable: сворачивание складного, смена темы или шрифта пересоздают экран, а раскрытый
-    // плеер не должен от этого падать в мини.
     var expanded by rememberSaveable { mutableStateOf(false) }
+    var screenLocked by rememberSaveable { mutableStateOf(false) }
     val expansion = remember { Animatable(if (expanded) 1f else 0f) }
-    // Развёрнутый плеер — не время для ненавязчивых предложений поверх него.
     com.example.myapplication.ui.shared.BusyUiEffect(expanded)
 
-    // Живое подключение к сессии: пишет общее состояние, частота опроса — по тому, что видно.
-    LaunchedEffect(context) {
+    LaunchedEffect(expanded) {
+        if (!expanded) screenLocked = false
+    }
+
+    DisposableEffect(positionHistory) {
+        state.onSeekCheckpoint = { narrationId, globalMs, chapterTitle, reason ->
+            scope.launch { positionHistory.record(narrationId, globalMs, chapterTitle, reason) }
+        }
+        onDispose { state.onSeekCheckpoint = null }
+    }
+
+    // Session connection: push-based sessionExtras updates + lifecycle-gated position ticker.
+    LaunchedEffect(context, lifecycleOwner) {
         val token = SessionToken(context, ComponentName(context, AudiobookPlaybackService::class.java))
-        val future = MediaController.Builder(context, token).buildAsync()
         var connected: MediaController? = null
-        val listener = object : Player.Listener {
+        fun syncExtras(extras: android.os.Bundle) {
+            state.sleepRemainingMs = extras.getLong(AudiobookSessionCommands.REMAINING_MS, -1L)
+            state.skipSilenceLevel = extras.getInt(AudiobookSessionCommands.SKIP_SILENCE_LEVEL, 0)
+            state.voiceBoost = extras.getBoolean(AudiobookSessionCommands.VOICE_BOOST, false)
+            state.eqPreset = extras.getInt(AudiobookSessionCommands.EQ_PRESET, 0)
+            state.shakeToExtend = extras.getBoolean(AudiobookSessionCommands.SHAKE_TO_EXTEND, true)
+            state.updateSkipIntervals(
+                backSec = extras.getInt(AudiobookSessionCommands.SKIP_BACK_SEC, 15),
+                forwardSec = extras.getInt(AudiobookSessionCommands.SKIP_FORWARD_SEC, 30),
+            )
+            val noticeSeq = extras.getInt(AudiobookSessionCommands.SOURCE_NOTICE_SEQ, 0)
+            if (noticeSeq != state.sourceNotice.first) {
+                state.sourceNotice = noticeSeq to extras.getString(AudiobookSessionCommands.SOURCE_NOTICE).orEmpty()
+            }
+        }
+        val controllerListener = object : MediaController.Listener {
+            override fun onExtrasChanged(controller: MediaController, extras: android.os.Bundle) {
+                syncExtras(extras)
+            }
+        }
+        val future = MediaController.Builder(context, token)
+            .setListener(controllerListener)
+            .buildAsync()
+        val playerListener = object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 connected?.let { c ->
                     state.book = c.snapshot()
@@ -224,24 +259,22 @@ fun AudiobookPlayerHost(language: AppLanguage = AppLanguage.EN, modifier: Modifi
             val controller = withContext(Dispatchers.IO) { future.get(15, TimeUnit.SECONDS) }
             connected = controller
             state.controller = controller
-            controller.addListener(listener)
-            while (isActive) {
-                val snapshot = controller.snapshot()
-                if (state.book != snapshot) state.book = snapshot
+            controller.addListener(playerListener)
+            lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                controller.snapshot()?.let { state.book = it }
                 state.trackPositionMs.longValue = controller.currentPosition.coerceAtLeast(0L)
-                state.sleepRemainingMs = controller.sessionExtras.getLong(AudiobookSessionCommands.REMAINING_MS, -1L)
-                state.skipSilenceLevel = controller.sessionExtras.getInt(AudiobookSessionCommands.SKIP_SILENCE_LEVEL, 0)
-                state.voiceBoost = controller.sessionExtras.getBoolean(AudiobookSessionCommands.VOICE_BOOST, false)
-                state.eqPreset = controller.sessionExtras.getInt(AudiobookSessionCommands.EQ_PRESET, 0)
-                state.shakeToExtend = controller.sessionExtras.getBoolean(AudiobookSessionCommands.SHAKE_TO_EXTEND, true)
-                val noticeSeq = controller.sessionExtras.getInt(AudiobookSessionCommands.SOURCE_NOTICE_SEQ, 0)
-                if (noticeSeq != state.sourceNotice.first) {
-                    state.sourceNotice = noticeSeq to controller.sessionExtras.getString(AudiobookSessionCommands.SOURCE_NOTICE).orEmpty()
+                syncExtras(controller.sessionExtras)
+                while (isActive) {
+                    if (controller.isPlaying) {
+                        state.trackPositionMs.longValue = controller.currentPosition.coerceAtLeast(0L)
+                        delay(250L)
+                    } else {
+                        delay(1_000L)
+                    }
                 }
-                delay(if (snapshot?.isPlaying == true) 250L else 1_000L)
             }
         } finally {
-            connected?.removeListener(listener)
+            connected?.removeListener(playerListener)
             state.controller = null
             MediaController.releaseFuture(future)
         }
@@ -301,6 +334,12 @@ fun AudiobookPlayerHost(language: AppLanguage = AppLanguage.EN, modifier: Modifi
     val markers by remember(book?.narrationId) {
         book?.narrationId?.value?.let(markerStore::markers) ?: flowOf(emptyList())
     }.collectAsState(initial = emptyList())
+    val historyEntries by remember(book?.narrationId) {
+        book?.narrationId?.value?.let(positionHistory::history) ?: flowOf(emptyList())
+    }.collectAsState(initial = emptyList())
+    LaunchedEffect(book?.narrationId) {
+        book?.narrationId?.value?.let { positionHistory.loadHistory(it) }
+    }
     // Обложка живёт в БД: её смена («Ещё → обновить / импортировать») видна и в плеере, и на полках
     // сразу, а не только после перезапуска книги — метаданные текущего трека остаются прежними.
     val covers: BookCoverManager = koinInject()
@@ -366,7 +405,7 @@ fun AudiobookPlayerHost(language: AppLanguage = AppLanguage.EN, modifier: Modifi
     // Системный жест «назад» ведёт окно пальцем. Как у системного «назад»: отпустили где угодно —
     // окно доезжает в мини с того места, где его оставил палец; вернули палец к краю (система
     // отменила) — обратно в полный. Длина жеста не решает, решает отпускание.
-    PredictiveBackHandler(enabled = isFull && sheet == null) { events ->
+    PredictiveBackHandler(enabled = isFull && sheet == null && !screenLocked) { events ->
         try {
             events.collect { e -> expansion.snapTo(1f - BackFollow * e.progress) }
             collapse()
@@ -374,6 +413,9 @@ fun AudiobookPlayerHost(language: AppLanguage = AppLanguage.EN, modifier: Modifi
             expand()
             throw e
         }
+    }
+    BackHandler(enabled = isFull && sheet == null && screenLocked) {
+        MiniNotif.show(context, "Hold to unlock screen")
     }
     BackHandler(enabled = sheet != null) { closeSheet() }
 
@@ -527,6 +569,8 @@ fun AudiobookPlayerHost(language: AppLanguage = AppLanguage.EN, modifier: Modifi
                     favorite = favorite,
                     interactive = isFull,
                     isDark = isDark,
+                    screenLocked = screenLocked,
+                    onToggleLock = { screenLocked = it },
                     onCollapse = { collapse() },
                     onFavorite = ::toggleFavorite,
                     markers = markers,
@@ -554,7 +598,7 @@ fun AudiobookPlayerHost(language: AppLanguage = AppLanguage.EN, modifier: Modifi
                         .graphicsLayer { alpha = ((expansion.value - 0.6f) / 0.4f).coerceIn(0f, 1f) }
                         .draggable(
                             orientation = Orientation.Vertical,
-                            enabled = isFull && sheet == null,
+                            enabled = isFull && sheet == null && !screenLocked,
                             state = rememberDraggableState { dy ->
                                 scope.launch { expansion.snapTo((expansion.value - dy / heightPx).coerceIn(0f, 1f)) }
                             },
@@ -603,6 +647,36 @@ fun AudiobookPlayerHost(language: AppLanguage = AppLanguage.EN, modifier: Modifi
                                 narrationJob = scope.launch { narration = findNarrations(book, sources, search) }
                                 openSheet(PlayerSheet.NARRATION)
                             },
+                            onLockScreen = {
+                                closeSheet()
+                                screenLocked = true
+                                performHaptic(view, Haptic.Light)
+                            },
+                            onMarkFinished = if (book.workId != null && book.narrationId != null) {
+                                {
+                                    val wId = book.workId
+                                    val nId = book.narrationId
+                                    val total = state.timeline?.totalMs ?: book.durationMs
+                                    controller.pause()
+                                    closeSheet()
+                                    scope.launch {
+                                        repository.markFinished(wId, nId, variant, total)
+                                        MiniNotif.show(context, "Marked as finished")
+                                    }
+                                }
+                            } else null,
+                            onRestartBook = if (book.workId != null && book.narrationId != null) {
+                                {
+                                    val wId = book.workId
+                                    val nId = book.narrationId
+                                    state.seekToGlobal(0L, reason = "Restarted")
+                                    closeSheet()
+                                    scope.launch {
+                                        repository.resetProgress(wId, nId, variant)
+                                        MiniNotif.show(context, "Restarted from beginning")
+                                    }
+                                }
+                            } else null,
                             coverBusy = coverBusy,
                             onReloadCover = {
                                 val workId = book.workId
@@ -622,7 +696,9 @@ fun AudiobookPlayerHost(language: AppLanguage = AppLanguage.EN, modifier: Modifi
                             state = state,
                             strings = strings,
                             markers = markers,
+                            history = historyEntries,
                             onDelete = { marker -> scope.launch { markerStore.remove(marker) } },
+                            onEditNote = { marker, note -> scope.launch { markerStore.updateNote(marker.id, note) } },
                             onDismiss = ::closeSheet,
                         )
                         null -> Unit
@@ -693,10 +769,12 @@ private fun MiniPlayerContent(
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val primary = MaterialTheme.colorScheme.primary
     val onPrimary = MaterialTheme.colorScheme.onPrimary
-    val pos = chapterPosition(book, state.timeline, state.trackPositionMs.longValue)
-    val chapterSubtitle = pos.chapter?.title?.takeIf { it.isNotBlank() }
-        ?: book.author.ifBlank { "Chapter ${pos.index + 1}" }
-    val progress = pos.durationMs?.takeIf { it > 0L }?.let { (pos.positionMs.toFloat() / it).coerceIn(0f, 1f) } ?: 0f
+    val currentChapterIndex by remember(book.mediaId, state.timeline) {
+        derivedStateOf { chapterPosition(book, state.timeline, state.trackPositionMs.longValue).index }
+    }
+    val curChapter = state.timeline?.chapters?.getOrNull(currentChapterIndex)
+    val chapterSubtitle = curChapter?.title?.takeIf { it.isNotBlank() }
+        ?: book.author.ifBlank { "Chapter ${currentChapterIndex + 1}" }
     val label = listOf(book.title, chapterSubtitle).filter { it.isNotBlank() }.joinToString(" — ")
 
     Column(
@@ -777,13 +855,25 @@ private fun MiniPlayerContent(
                 PhIcon(if (book.isPlaying) R.drawable.ph_pause_fill else R.drawable.ph_play_fill, 20.dp, onPrimary)
             }
         }
-        LinearProgressIndicator(
-            progress = { progress },
-            modifier = Modifier.fillMaxWidth().height(2.5.dp),
-            color = primary,
-            trackColor = ink.copy(alpha = 0.12f),
-        )
+        MiniPlayerProgressTrack(book = book, state = state, primary = primary, ink = ink)
     }
+}
+
+@Composable
+private fun MiniPlayerProgressTrack(
+    book: PlayingBook,
+    state: AudiobookPlayerState,
+    primary: Color,
+    ink: Color,
+) {
+    val pos = chapterPosition(book, state.timeline, state.trackPositionMs.longValue)
+    val progress = pos.durationMs?.takeIf { it > 0L }?.let { (pos.positionMs.toFloat() / it).coerceIn(0f, 1f) } ?: 0f
+    LinearProgressIndicator(
+        progress = { progress },
+        modifier = Modifier.fillMaxWidth().height(2.5.dp),
+        color = primary,
+        trackColor = ink.copy(alpha = 0.12f),
+    )
 }
 
 // ---------- Frictionless Full Player ----------
@@ -797,6 +887,8 @@ private fun FullPlayerContent(
     favorite: Boolean,
     interactive: Boolean,
     isDark: Boolean,
+    screenLocked: Boolean,
+    onToggleLock: (Boolean) -> Unit,
     onCollapse: () -> Unit,
     onFavorite: () -> Unit,
     onSheet: (PlayerSheet) -> Unit,
@@ -806,20 +898,24 @@ private fun FullPlayerContent(
 ) {
     val context = LocalContext.current
     val view = LocalView.current
-    val pos = chapterPosition(book, state.timeline, state.trackPositionMs.longValue)
-    val nowGlobal = state.globalMs()
-    val markedHere = nowGlobal != null && markers.any {
-        kotlin.math.abs(it.globalMs - nowGlobal) < com.example.myapplication.audiobooks.data.AudiobookMarkerStore.MERGE_WINDOW_MS
+    val currentChapterIndex by remember(book.mediaId, state.timeline) {
+        derivedStateOf { chapterPosition(book, state.timeline, state.trackPositionMs.longValue).index }
     }
-    val markerFractions = run {
-        val chapter = pos.chapter
-        val duration = pos.durationMs?.takeIf { it > 0 }
-        if (chapter == null || duration == null) emptyList()
-        else markers.mapNotNull { m ->
-            val f = (m.globalMs - chapter.startMs).toFloat() / duration
-            f.takeIf { it in 0f..1f }
+    val curChapter = state.timeline?.chapters?.getOrNull(currentChapterIndex)
+    val chapterCount = (state.timeline?.chapters?.size ?: 0).coerceAtLeast(1)
+    val markedHere by remember(book.mediaId, state.timeline, markers) {
+        derivedStateOf {
+            val g = state.globalMs() ?: return@derivedStateOf false
+            markers.any {
+                kotlin.math.abs(it.globalMs - g) < com.example.myapplication.audiobooks.data.AudiobookMarkerStore.MERGE_WINDOW_MS
+            }
         }
     }
+    val canPrevChapter by remember(interactive, currentChapterIndex, book.mediaId) {
+        derivedStateOf { interactive && (currentChapterIndex > 0 || state.trackPositionMs.longValue > 4_000L) }
+    }
+    val canNextChapter = interactive && currentChapterIndex < chapterCount - 1
+
     val undoFrom = state.undoSeekFromMs
     LaunchedEffect(undoFrom) {
         if (undoFrom != null) {
@@ -831,6 +927,7 @@ private fun FullPlayerContent(
     val ink = if (isDark) DraculaForeground else AlucardForeground
     val muted = if (isDark) DraculaTextSecondary else AlucardComment
     val surface = if (isDark) DraculaSurface else AlucardSurface
+    val canvasBg = if (isDark) DraculaBackgroundDeep else AlucardBackgroundDeep
     val chipBg = if (isDark) DraculaCurrentLine else AlucardSurfaceVariant
     val outline = if (isDark) DraculaOutlineBright else AlucardBorder
     val accent = if (isDark) DraculaPurple else AlucardPurple
@@ -853,13 +950,14 @@ private fun FullPlayerContent(
         performHaptic(view, Haptic.Light)
         val chapters = state.timeline?.chapters.orEmpty()
         if (chapters.isNotEmpty()) {
+            val pos = chapterPosition(book, state.timeline, state.trackPositionMs.longValue)
             val targetIdx = if (delta < 0 && pos.positionMs > 4_000L) {
                 pos.index
             } else {
                 (pos.index + delta).coerceIn(0, chapters.lastIndex)
             }
             if (targetIdx != pos.index || delta < 0) {
-                state.seekToGlobal(chapters[targetIdx].startMs)
+                state.seekToGlobal(chapters[targetIdx].startMs, reason = "Chapter skip")
                 return
             }
         }
@@ -867,27 +965,16 @@ private fun FullPlayerContent(
         else state.controller?.seekToNextMediaItem()
     }
 
-    var seeking by remember(book.mediaId, pos.index) { mutableFloatStateOf(-1f) }
-    var fineScrub by remember(book.mediaId, pos.index) { mutableStateOf(false) }
-    val fraction = if (seeking >= 0f) seeking else pos.durationMs?.takeIf { it > 0 }?.let { pos.positionMs.toFloat() / it } ?: 0f
-
+    Box(modifier) {
     Column(
-        modifier
+        Modifier
+            .fillMaxSize()
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(horizontal = 20.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         // 1. Minimal Calm Top Bar
-        val overallTotal = state.timeline?.totalMs?.takeIf { it > 0L }
-        val progressPillText = if (overallTotal != null && nowGlobal != null) {
-            val pct = ((nowGlobal.toFloat() / overallTotal) * 100).toInt().coerceIn(0, 100)
-            val adjLeft = speedAdjustedMs((overallTotal - nowGlobal).coerceAtLeast(0L), book.speed)
-            "$pct% · ${formatDurationCompact(adjLeft)} left"
-        } else {
-            val pct = pos.durationMs?.takeIf { it > 0L }?.let { ((pos.positionMs.toFloat() / it) * 100).toInt().coerceIn(0, 100) } ?: 0
-            "Book $pct%"
-        }
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -907,26 +994,19 @@ private fun FullPlayerContent(
                 Modifier.weight(1f),
                 contentAlignment = Alignment.Center,
             ) {
-                Box(
-                    Modifier
-                        .defaultMinSize(minHeight = 36.dp)
-                        .clip(CircleShape)
-                        .background(chipBg.copy(alpha = 0.8f))
-                        .border(1.dp, outline.copy(alpha = 0.45f), CircleShape)
-                        .clickable(enabled = interactive) { onSheet(PlayerSheet.CHAPTERS) }
-                        .padding(horizontal = 14.dp, vertical = 7.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = progressPillText,
-                        color = ink,
-                        fontFamily = SnProFamily,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                TopBookProgressPill(
+                    book = book,
+                    state = state,
+                    interactive = interactive,
+                    chipBg = chipBg,
+                    outline = outline,
+                    ink = ink,
+                    onClick = { onSheet(PlayerSheet.CHAPTERS) },
+                    onLongClick = {
+                        performHaptic(view, Haptic.Light)
+                        onToggleLock(true)
+                    },
+                )
             }
             PlayerCircleAction(
                 bg = if (markedHere) accent.copy(alpha = 0.22f) else chipBg,
@@ -954,7 +1034,7 @@ private fun FullPlayerContent(
             }
         }
 
-        // 2. Clean Hero Framed Artwork (swipe chapter, double-tap sides +-15/30s, long-press More)
+        // 2. Clean Hero Framed Artwork (swipe chapter, double-tap sides skip, long-press More)
         BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
@@ -971,7 +1051,7 @@ private fun FullPlayerContent(
                     .clip(RoundedCornerShape(24.dp))
                     .background(surface)
                     .border(1.dp, outline.copy(alpha = 0.55f), RoundedCornerShape(24.dp))
-                    .pointerInput(book.mediaId, pos.index, interactive) {
+                    .pointerInput(book.mediaId, currentChapterIndex, interactive) {
                         if (!interactive) return@pointerInput
                         detectHorizontalDragGestures(
                             onDragStart = { dragX = 0f },
@@ -1003,10 +1083,7 @@ private fun FullPlayerContent(
         }
 
         // 3. Title, People & Dedicated Interactive Chapter Navigation Bar
-        val chapterTitle = pos.chapter?.title?.takeIf { it.isNotBlank() } ?: "Chapter ${pos.index + 1}"
-        val chapterCount = pos.count.coerceAtLeast(1)
-        val canPrevChapter = interactive && (pos.index > 0 || pos.positionMs > 4_000L)
-        val canNextChapter = interactive && pos.index < chapterCount - 1
+        val chapterTitle = curChapter?.title?.takeIf { it.isNotBlank() } ?: "Chapter ${currentChapterIndex + 1}"
         val peopleLine = listOf(book.author, book.narrator)
             .filter { it.isNotBlank() }
             .distinct()
@@ -1068,7 +1145,7 @@ private fun FullPlayerContent(
                     horizontalArrangement = Arrangement.Center,
                 ) {
                     Text(
-                        text = "${pos.index + 1}/$chapterCount · $chapterTitle",
+                        text = "${currentChapterIndex + 1}/$chapterCount · $chapterTitle",
                         color = accent,
                         fontFamily = SnProFamily,
                         fontWeight = FontWeight.SemiBold,
@@ -1096,9 +1173,397 @@ private fun FullPlayerContent(
 
         Spacer(Modifier.height(8.dp))
 
-        // 4. Precision Audiobook Scrubber with Floating Seek Preview Pill & Fine Scrubbing
-        val chapterDurMs = pos.durationMs
-        val shownMs = if (seeking >= 0f) chapterDurMs?.let { (it * seeking).toLong() } ?: pos.positionMs else pos.positionMs
+        // 4. Precision Audiobook Scrubber & Total Book Progress (isolated from FullPlayerContent)
+        PlayerScrubberSection(
+            book = book,
+            state = state,
+            strings = strings,
+            markers = markers,
+            chapterCount = chapterCount,
+            undoFrom = undoFrom,
+            interactive = interactive,
+            ink = ink,
+            muted = muted,
+            accent = accent,
+            onAccent = onAccent,
+            favColor = favColor,
+            onOpenChapters = { onSheet(PlayerSheet.CHAPTERS) },
+        )
+
+        Spacer(Modifier.height(12.dp))
+
+        // 5. Oversized One-Thumb 3-Button Transport Deck
+        Row(
+            Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(28.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            PlayerSkipButton(
+                bg = chipBg,
+                border = outline,
+                ink = ink,
+                icon = R.drawable.ph_arrow_counter_clockwise,
+                seconds = "${state.skipBackSec}",
+                description = "Back ${state.skipBackSec} seconds",
+                enabled = interactive,
+                onClick = {
+                    performHaptic(view, Haptic.Light)
+                    state.seekBack()
+                },
+                onLongClick = {
+                    performHaptic(view, Haptic.Success)
+                    state.seekByDelta(-60_000L, reason = "Long skip -60s")
+                    MiniNotif.show(context, "−60s")
+                },
+            )
+            Box(
+                modifier = Modifier
+                    .size(78.dp)
+                    .shadow(12.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(accent)
+                    .clickable(enabled = interactive) {
+                        performHaptic(view, Haptic.Light)
+                        state.playPause()
+                    }
+                    .semantics { contentDescription = if (book.isPlaying) strings.pause else strings.play },
+                contentAlignment = Alignment.Center,
+            ) {
+                PhIcon(if (book.isPlaying) R.drawable.ph_pause_fill else R.drawable.ph_play_fill, 34.dp, onAccent)
+            }
+            PlayerSkipButton(
+                bg = chipBg,
+                border = outline,
+                ink = ink,
+                icon = R.drawable.ph_arrow_clockwise,
+                seconds = "${state.skipForwardSec}",
+                description = "Forward ${state.skipForwardSec} seconds",
+                enabled = interactive,
+                onClick = {
+                    performHaptic(view, Haptic.Light)
+                    state.seekForward()
+                },
+                onLongClick = {
+                    performHaptic(view, Haptic.Success)
+                    state.seekByDelta(+60_000L, reason = "Long skip +60s")
+                    MiniNotif.show(context, "+60s")
+                },
+            )
+        }
+
+        Spacer(Modifier.height(14.dp))
+
+        // 6. Clean 2-Tier Direct Utility Dock (1-tap + long-press shortcuts, zero submenus)
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val speedActive = kotlin.math.abs(book.speed - 1f) > 0.01f
+                UtilityTile(
+                    icon = R.drawable.ph_fast_forward_fill,
+                    value = formatSpeed(book.speed),
+                    description = "Speed: ${formatSpeed(book.speed)}",
+                    active = speedActive,
+                    activeColor = accent,
+                    ink = ink,
+                    muted = muted,
+                    idleBg = chipBg,
+                    outline = outline,
+                    enabled = interactive,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onSheet(PlayerSheet.SPEED) },
+                    onLongClick = {
+                        performHaptic(view, Haptic.Light)
+                        val steps = floatArrayOf(1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+                        val idx = steps.indexOfFirst { kotlin.math.abs(it - book.speed) < 0.04f }
+                        val next = steps[(idx + 1) % steps.size]
+                        state.controller?.setPlaybackSpeed(next)
+                    },
+                )
+                val timerActive = state.sleepRemainingMs >= 0
+                UtilityTile(
+                    icon = R.drawable.ph_timer,
+                    value = if (timerActive) formatClock(state.sleepRemainingMs) else "Timer",
+                    description = if (timerActive) "Timer: ${formatClock(state.sleepRemainingMs)}" else "Timer: Off",
+                    active = timerActive,
+                    activeColor = accent,
+                    ink = ink,
+                    muted = muted,
+                    idleBg = chipBg,
+                    outline = outline,
+                    enabled = interactive,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onSheet(PlayerSheet.TIMER) },
+                    onLongClick = {
+                        performHaptic(view, Haptic.Light)
+                        if (timerActive) {
+                            state.controller?.sendCustomCommand(
+                                AudiobookSessionCommands.cancelSleepTimer,
+                                android.os.Bundle.EMPTY,
+                            )
+                            MiniNotif.show(context, "Sleep timer off")
+                        } else {
+                            state.controller?.sendCustomCommand(
+                                AudiobookSessionCommands.setSleepTimer,
+                                android.os.Bundle().apply { putInt(AudiobookSessionCommands.MINUTES, 15) },
+                            )
+                            MiniNotif.show(context, "Sleep timer: 15m")
+                        }
+                    },
+                )
+                UtilityTile(
+                    icon = R.drawable.ph_list_numbers,
+                    value = if (chapterCount > 1) "${currentChapterIndex + 1}/$chapterCount" else "Chapters",
+                    description = "Chapters: $chapterCount",
+                    active = false,
+                    activeColor = accent,
+                    ink = ink,
+                    muted = muted,
+                    idleBg = chipBg,
+                    outline = outline,
+                    enabled = interactive,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onSheet(PlayerSheet.CHAPTERS) },
+                )
+                UtilityTile(
+                    icon = R.drawable.ph_bookmark_simple_fill,
+                    value = if (markers.isEmpty()) "Marks" else "${markers.size}",
+                    description = "Marks: ${markers.size}",
+                    active = markers.isNotEmpty(),
+                    activeColor = accent,
+                    ink = ink,
+                    muted = muted,
+                    idleBg = chipBg,
+                    outline = outline,
+                    enabled = interactive,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onSheet(PlayerSheet.MARKERS) },
+                    onLongClick = ::quickBookmark,
+                )
+            }
+            val silenceLevel = SilenceLevel.fromOrdinal(state.skipSilenceLevel)
+            val silenceLabel = when (silenceLevel) {
+                SilenceLevel.OFF -> "Silence"
+                SilenceLevel.LIGHT -> "Light"
+                SilenceLevel.NORMAL -> "Normal"
+                SilenceLevel.AGGRESSIVE -> "Strong"
+            }
+            val silenceDesc = when (silenceLevel) {
+                SilenceLevel.OFF -> "Silence skip: Off"
+                else -> "Silence skip: $silenceLabel"
+            }
+            val currentEq = VoiceEqPreset.fromOrdinal(state.eqPreset)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                AudioTogglePill(
+                    icon = R.drawable.ph_speaker_high,
+                    label = "Boost",
+                    description = if (state.voiceBoost) "Boost: ON" else "Boost: OFF",
+                    active = state.voiceBoost,
+                    activeColor = boostColor,
+                    muted = muted,
+                    idleBg = chipBg,
+                    outline = outline,
+                    enabled = interactive,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        val next = !state.voiceBoost
+                        state.voiceBoost = next
+                        performHaptic(view, Haptic.Light)
+                        state.controller?.sendCustomCommand(
+                            AudiobookSessionCommands.setVoiceBoost,
+                            android.os.Bundle().apply { putBoolean(AudiobookSessionCommands.VOICE_BOOST, next) },
+                        )
+                    },
+                )
+                AudioTogglePill(
+                    icon = R.drawable.ph_waveform,
+                    label = silenceLabel,
+                    description = silenceDesc,
+                    active = silenceLevel != SilenceLevel.OFF,
+                    activeColor = silenceColor,
+                    muted = muted,
+                    idleBg = chipBg,
+                    outline = outline,
+                    enabled = interactive,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        val nextOrdinal = (state.skipSilenceLevel + 1) % SilenceLevel.entries.size
+                        state.skipSilenceLevel = nextOrdinal
+                        performHaptic(view, Haptic.Light)
+                        state.controller?.sendCustomCommand(
+                            AudiobookSessionCommands.setSkipSilence,
+                            android.os.Bundle().apply { putInt(AudiobookSessionCommands.SKIP_SILENCE_LEVEL, nextOrdinal) },
+                        )
+                    },
+                )
+                AudioTogglePill(
+                    icon = R.drawable.ph_sparkle_fill,
+                    label = if (currentEq == VoiceEqPreset.OFF) "EQ" else currentEq.shortLabel,
+                    description = "Equalizer ${currentEq.label}",
+                    active = currentEq != VoiceEqPreset.OFF,
+                    activeColor = accent,
+                    muted = muted,
+                    idleBg = chipBg,
+                    outline = outline,
+                    enabled = interactive,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        val nextOrdinal = (state.eqPreset + 1) % VoiceEqPreset.entries.size
+                        state.eqPreset = nextOrdinal
+                        performHaptic(view, Haptic.Light)
+                        state.controller?.sendCustomCommand(
+                            AudiobookSessionCommands.setEqPreset,
+                            android.os.Bundle().apply { putInt(AudiobookSessionCommands.EQ_PRESET, nextOrdinal) },
+                        )
+                    },
+                )
+                AudioTogglePill(
+                    icon = R.drawable.ph_arrow_counter_clockwise,
+                    label = "Auto-Rew",
+                    description = if (smartRewind) "Auto-Rew: ON" else "Auto-Rew: OFF",
+                    active = smartRewind,
+                    activeColor = accent,
+                    muted = muted,
+                    idleBg = chipBg,
+                    outline = outline,
+                    enabled = interactive,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        smartRewind = !smartRewind
+                        performHaptic(view, Haptic.Light)
+                        prefs.edit().putBoolean("smart_rewind", smartRewind).apply()
+                    },
+                )
+            }
+        }
+    }
+    if (screenLocked) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(canvasBg.copy(alpha = 0.78f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = { MiniNotif.show(context, "Hold to unlock screen") },
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(surface)
+                    .border(1.5.dp, accent, CircleShape)
+                    .combinedClickable(
+                        onClick = { MiniNotif.show(context, "Hold to unlock screen") },
+                        onLongClick = {
+                            performHaptic(view, Haptic.Success)
+                            onToggleLock(false)
+                        },
+                    )
+                    .padding(horizontal = 24.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                PhIcon(R.drawable.ph_device_mobile, 20.dp, accent)
+                Text(
+                    text = "Screen Locked · Hold to unlock",
+                    color = ink,
+                    fontFamily = SnProFamily,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                )
+            }
+        }
+    }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun TopBookProgressPill(
+    book: PlayingBook,
+    state: AudiobookPlayerState,
+    interactive: Boolean,
+    chipBg: Color,
+    outline: Color,
+    ink: Color,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    val pos = chapterPosition(book, state.timeline, state.trackPositionMs.longValue)
+    val nowGlobal = pos.globalMs
+    val overallTotal = state.timeline?.totalMs?.takeIf { it > 0L }
+    val progressPillText = if (overallTotal != null && nowGlobal != null) {
+        val pct = ((nowGlobal.toFloat() / overallTotal) * 100).toInt().coerceIn(0, 100)
+        val adjLeft = speedAdjustedMs((overallTotal - nowGlobal).coerceAtLeast(0L), book.speed)
+        "$pct% · ${formatDurationCompact(adjLeft)} left"
+    } else {
+        val pct = pos.durationMs?.takeIf { it > 0L }?.let { ((pos.positionMs.toFloat() / it) * 100).toInt().coerceIn(0, 100) } ?: 0
+        "Book $pct%"
+    }
+    Box(
+        Modifier
+            .defaultMinSize(minHeight = 36.dp)
+            .clip(CircleShape)
+            .background(chipBg.copy(alpha = 0.8f))
+            .border(1.dp, outline.copy(alpha = 0.45f), CircleShape)
+            .combinedClickable(
+                enabled = interactive,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
+            .padding(horizontal = 14.dp, vertical = 7.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = progressPillText,
+            color = ink,
+            fontFamily = SnProFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 12.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun PlayerScrubberSection(
+    book: PlayingBook,
+    state: AudiobookPlayerState,
+    strings: PlayerStrings,
+    markers: List<com.example.myapplication.audiobooks.data.AudiobookMarker>,
+    chapterCount: Int,
+    undoFrom: Long?,
+    interactive: Boolean,
+    ink: Color,
+    muted: Color,
+    accent: Color,
+    onAccent: Color,
+    favColor: Color,
+    onOpenChapters: () -> Unit,
+) {
+    val pos = chapterPosition(book, state.timeline, state.trackPositionMs.longValue)
+    val nowGlobal = pos.globalMs
+    val overallTotal = state.timeline?.totalMs?.takeIf { it > 0L }
+    val markerFractions = remember(markers, pos.chapter, pos.durationMs) {
+        val chapter = pos.chapter
+        val duration = pos.durationMs?.takeIf { it > 0 }
+        if (chapter == null || duration == null) emptyList()
+        else markers.mapNotNull { m ->
+            val f = (m.globalMs - chapter.startMs).toFloat() / duration
+            f.takeIf { it in 0f..1f }
+        }
+    }
+    var seeking by remember(book.mediaId, pos.index) { mutableFloatStateOf(-1f) }
+    var fineScrub by remember(book.mediaId, pos.index) { mutableStateOf(false) }
+    val fraction = if (seeking >= 0f) seeking else pos.durationMs?.takeIf { it > 0 }?.let { pos.positionMs.toFloat() / it } ?: 0f
+    val chapterDurMs = pos.durationMs
+    val shownMs = if (seeking >= 0f) chapterDurMs?.let { (it * seeking).toLong() } ?: pos.positionMs else pos.positionMs
+
+    Column(Modifier.fillMaxWidth()) {
         Box(
             modifier = Modifier.fillMaxWidth().height(24.dp),
             contentAlignment = Alignment.Center,
@@ -1196,7 +1661,7 @@ private fun FullPlayerContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(10.dp))
-                    .clickable(enabled = interactive) { onSheet(PlayerSheet.CHAPTERS) }
+                    .clickable(enabled = interactive, onClick = onOpenChapters)
                     .padding(vertical = 2.dp),
             ) {
                 Box(
@@ -1245,240 +1710,6 @@ private fun FullPlayerContent(
                 }
             }
         }
-
-        Spacer(Modifier.height(12.dp))
-
-        // 5. Oversized One-Thumb 3-Button Transport Deck
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(28.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PlayerSkipButton(
-                bg = chipBg,
-                border = outline,
-                ink = ink,
-                icon = R.drawable.ph_arrow_counter_clockwise,
-                seconds = "15",
-                description = strings.back15,
-                enabled = interactive,
-                onClick = {
-                    performHaptic(view, Haptic.Light)
-                    state.seekBack()
-                },
-            )
-            Box(
-                modifier = Modifier
-                    .size(78.dp)
-                    .shadow(12.dp, CircleShape)
-                    .clip(CircleShape)
-                    .background(accent)
-                    .clickable(enabled = interactive) {
-                        performHaptic(view, Haptic.Light)
-                        state.playPause()
-                    }
-                    .semantics { contentDescription = if (book.isPlaying) strings.pause else strings.play },
-                contentAlignment = Alignment.Center,
-            ) {
-                PhIcon(if (book.isPlaying) R.drawable.ph_pause_fill else R.drawable.ph_play_fill, 34.dp, onAccent)
-            }
-            PlayerSkipButton(
-                bg = chipBg,
-                border = outline,
-                ink = ink,
-                icon = R.drawable.ph_arrow_clockwise,
-                seconds = "30",
-                description = strings.forward30,
-                enabled = interactive,
-                onClick = {
-                    performHaptic(view, Haptic.Light)
-                    state.seekForward()
-                },
-            )
-        }
-
-        Spacer(Modifier.height(14.dp))
-
-        // 6. Clean 2-Tier Direct Utility Dock (1-tap + long-press shortcuts, zero submenus)
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val speedActive = kotlin.math.abs(book.speed - 1f) > 0.01f
-                UtilityTile(
-                    icon = R.drawable.ph_fast_forward_fill,
-                    value = formatSpeed(book.speed),
-                    description = "Speed: ${formatSpeed(book.speed)}",
-                    active = speedActive,
-                    activeColor = accent,
-                    ink = ink,
-                    muted = muted,
-                    idleBg = chipBg,
-                    outline = outline,
-                    enabled = interactive,
-                    modifier = Modifier.weight(1f),
-                    onClick = { onSheet(PlayerSheet.SPEED) },
-                    onLongClick = {
-                        performHaptic(view, Haptic.Light)
-                        val steps = floatArrayOf(1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
-                        val idx = steps.indexOfFirst { kotlin.math.abs(it - book.speed) < 0.04f }
-                        val next = steps[(idx + 1) % steps.size]
-                        state.controller?.setPlaybackSpeed(next)
-                    },
-                )
-                val timerActive = state.sleepRemainingMs >= 0
-                UtilityTile(
-                    icon = R.drawable.ph_timer,
-                    value = if (timerActive) formatClock(state.sleepRemainingMs) else "Timer",
-                    description = if (timerActive) "Timer: ${formatClock(state.sleepRemainingMs)}" else "Timer: Off",
-                    active = timerActive,
-                    activeColor = accent,
-                    ink = ink,
-                    muted = muted,
-                    idleBg = chipBg,
-                    outline = outline,
-                    enabled = interactive,
-                    modifier = Modifier.weight(1f),
-                    onClick = { onSheet(PlayerSheet.TIMER) },
-                    onLongClick = {
-                        performHaptic(view, Haptic.Light)
-                        if (timerActive) {
-                            state.controller?.sendCustomCommand(
-                                AudiobookSessionCommands.cancelSleepTimer,
-                                android.os.Bundle.EMPTY,
-                            )
-                            MiniNotif.show(context, "Sleep timer off")
-                        } else {
-                            state.controller?.sendCustomCommand(
-                                AudiobookSessionCommands.setSleepTimer,
-                                android.os.Bundle().apply { putInt(AudiobookSessionCommands.MINUTES, 15) },
-                            )
-                            MiniNotif.show(context, "Sleep timer: 15m")
-                        }
-                    },
-                )
-                UtilityTile(
-                    icon = R.drawable.ph_list_numbers,
-                    value = if (chapterCount > 1) "${pos.index + 1}/$chapterCount" else "Chapters",
-                    description = "Chapters: $chapterCount",
-                    active = false,
-                    activeColor = accent,
-                    ink = ink,
-                    muted = muted,
-                    idleBg = chipBg,
-                    outline = outline,
-                    enabled = interactive,
-                    modifier = Modifier.weight(1f),
-                    onClick = { onSheet(PlayerSheet.CHAPTERS) },
-                )
-                UtilityTile(
-                    icon = R.drawable.ph_bookmark_simple_fill,
-                    value = if (markers.isEmpty()) "Marks" else "${markers.size}",
-                    description = "Marks: ${markers.size}",
-                    active = markers.isNotEmpty(),
-                    activeColor = accent,
-                    ink = ink,
-                    muted = muted,
-                    idleBg = chipBg,
-                    outline = outline,
-                    enabled = interactive,
-                    modifier = Modifier.weight(1f),
-                    onClick = { onSheet(PlayerSheet.MARKERS) },
-                    onLongClick = ::quickBookmark,
-                )
-            }
-            val silenceLevel = SilenceLevel.fromOrdinal(state.skipSilenceLevel)
-            val silenceLabel = when (silenceLevel) {
-                SilenceLevel.OFF -> "Silence"
-                SilenceLevel.LIGHT -> "Light"
-                SilenceLevel.NORMAL -> "Normal"
-                SilenceLevel.AGGRESSIVE -> "Strong"
-            }
-            val currentEq = VoiceEqPreset.fromOrdinal(state.eqPreset)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                AudioTogglePill(
-                    icon = R.drawable.ph_speaker_high,
-                    label = "Boost",
-                    description = if (state.voiceBoost) "Boost: ON" else "Boost: OFF",
-                    active = state.voiceBoost,
-                    activeColor = boostColor,
-                    muted = muted,
-                    idleBg = chipBg,
-                    outline = outline,
-                    enabled = interactive,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        val next = !state.voiceBoost
-                        state.voiceBoost = next
-                        performHaptic(view, Haptic.Light)
-                        state.controller?.sendCustomCommand(
-                            AudiobookSessionCommands.setVoiceBoost,
-                            android.os.Bundle().apply { putBoolean(AudiobookSessionCommands.VOICE_BOOST, next) },
-                        )
-                    },
-                )
-                AudioTogglePill(
-                    icon = R.drawable.ph_waveform,
-                    label = silenceLabel,
-                    description = "Silence: $silenceLabel",
-                    active = silenceLevel != SilenceLevel.OFF,
-                    activeColor = silenceColor,
-                    muted = muted,
-                    idleBg = chipBg,
-                    outline = outline,
-                    enabled = interactive,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        val nextOrdinal = (state.skipSilenceLevel + 1) % SilenceLevel.entries.size
-                        state.skipSilenceLevel = nextOrdinal
-                        performHaptic(view, Haptic.Light)
-                        state.controller?.sendCustomCommand(
-                            AudiobookSessionCommands.setSkipSilence,
-                            android.os.Bundle().apply { putInt(AudiobookSessionCommands.SKIP_SILENCE_LEVEL, nextOrdinal) },
-                        )
-                    },
-                )
-                AudioTogglePill(
-                    icon = R.drawable.ph_sparkle_fill,
-                    label = if (currentEq == VoiceEqPreset.OFF) "EQ" else currentEq.shortLabel,
-                    description = "Equalizer ${currentEq.label}",
-                    active = currentEq != VoiceEqPreset.OFF,
-                    activeColor = accent,
-                    muted = muted,
-                    idleBg = chipBg,
-                    outline = outline,
-                    enabled = interactive,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        val nextOrdinal = (state.eqPreset + 1) % VoiceEqPreset.entries.size
-                        state.eqPreset = nextOrdinal
-                        performHaptic(view, Haptic.Light)
-                        state.controller?.sendCustomCommand(
-                            AudiobookSessionCommands.setEqPreset,
-                            android.os.Bundle().apply { putInt(AudiobookSessionCommands.EQ_PRESET, nextOrdinal) },
-                        )
-                    },
-                )
-                AudioTogglePill(
-                    icon = R.drawable.ph_arrow_counter_clockwise,
-                    label = "Auto-Rew",
-                    description = if (smartRewind) "Auto-Rew: ON" else "Auto-Rew: OFF",
-                    active = smartRewind,
-                    activeColor = accent,
-                    muted = muted,
-                    idleBg = chipBg,
-                    outline = outline,
-                    enabled = interactive,
-                    modifier = Modifier.weight(1f),
-                    onClick = {
-                        smartRewind = !smartRewind
-                        performHaptic(view, Haptic.Light)
-                        prefs.edit().putBoolean("smart_rewind", smartRewind).apply()
-                    },
-                )
-            }
-        }
     }
 }
 
@@ -1508,6 +1739,7 @@ private fun PlayerCircleAction(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PlayerSkipButton(
     bg: Color,
@@ -1518,14 +1750,21 @@ private fun PlayerSkipButton(
     description: String,
     enabled: Boolean,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
 ) {
-    PlayerCircleAction(
-        bg = bg,
-        border = border,
-        description = description,
-        size = 62.dp,
-        enabled = enabled,
-        onClick = onClick,
+    Box(
+        modifier = Modifier
+            .size(62.dp)
+            .clip(CircleShape)
+            .background(bg.copy(alpha = 0.88f))
+            .border(1.dp, border.copy(alpha = 0.55f), CircleShape)
+            .combinedClickable(
+                enabled = enabled,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
     ) {
         Box(contentAlignment = Alignment.Center) {
             PhIcon(icon, 32.dp, ink)

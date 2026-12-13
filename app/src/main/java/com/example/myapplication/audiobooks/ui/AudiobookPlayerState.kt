@@ -42,6 +42,19 @@ class AudiobookPlayerState {
         internal set
     var shakeToExtend by mutableStateOf(true)
         internal set
+    var skipBackSec by mutableIntStateOf(15)
+        internal set
+    var skipForwardSec by mutableIntStateOf(30)
+        internal set
+
+    /** Callback invoked before large jumps (>= 15s) to log a position history checkpoint. */
+    var onSeekCheckpoint: ((narrationId: String, globalMs: Long, chapterTitle: String, reason: String) -> Unit)? = null
+        internal set
+
+    fun updateSkipIntervals(backSec: Int, forwardSec: Int) {
+        skipBackSec = backSec.coerceIn(5, 60)
+        skipForwardSec = forwardSec.coerceIn(5, 60)
+    }
 
     /** Последний переход плеера по цепочке сайтов: номер и имя сайта (пусто — запасных нет). */
     var sourceNotice by mutableStateOf(0 to "")
@@ -77,11 +90,39 @@ class AudiobookPlayerState {
     var undoSeekFromMs by mutableStateOf<Long?>(null)
         private set
 
-    fun seekToGlobal(globalMs: Long) {
+    fun seekToGlobal(globalMs: Long, reason: String = "Before seek") {
         val (index, offset) = timeline?.toTrack(globalMs.coerceAtLeast(0L)) ?: return
         val from = globalMs()
+        if (from != null && kotlin.math.abs(from - globalMs) >= CHECKPOINT_MIN_JUMP_MS) {
+            book?.narrationId?.value?.let { nid ->
+                val chTitle = timeline?.chapterAt(from)?.title ?: book?.chapterTitle.orEmpty()
+                onSeekCheckpoint?.invoke(nid, from, chTitle, reason)
+            }
+        }
         undoSeekFromMs = from?.takeIf { kotlin.math.abs(it - globalMs) >= UNDO_SEEK_MIN_JUMP_MS }
         controller?.seekTo(index, offset)
+    }
+
+    fun seekByDelta(deltaMs: Long, reason: String = "Before seek") {
+        val global = globalMs()
+        val tl = timeline
+        if (global != null && tl != null) {
+            val total = tl.totalMs
+            val target = (global + deltaMs).coerceAtLeast(0L).let { if (total != null) it.coerceAtMost(total) else it }
+            seekToGlobal(target, reason)
+            return
+        }
+        val ctrl = controller ?: return
+        val cur = trackPositionMs.longValue
+        val target = (cur + deltaMs).coerceAtLeast(0L).let { t ->
+            book?.durationMs?.let { t.coerceAtMost(it) } ?: t
+        }
+        if (kotlin.math.abs(deltaMs) >= CHECKPOINT_MIN_JUMP_MS) {
+            book?.narrationId?.value?.let { nid ->
+                onSeekCheckpoint?.invoke(nid, cur, book?.chapterTitle.orEmpty(), reason)
+            }
+        }
+        ctrl.seekTo(target)
     }
 
     /** «Вернуться»: назад на место до прыжка; повторный прыжок оттуда снова можно отменить. */
@@ -191,3 +232,4 @@ internal fun formatDurationCompact(ms: Long): String {
 
 /** Прыжок короче этого — не «улетел», отменять нечего. */
 internal const val UNDO_SEEK_MIN_JUMP_MS = 20_000L
+internal const val CHECKPOINT_MIN_JUMP_MS = 15_000L

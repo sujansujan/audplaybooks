@@ -12,6 +12,7 @@ import android.os.Looper
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.PlaybackException
@@ -30,6 +31,7 @@ import androidx.media3.session.SessionResult
 import com.example.myapplication.audiobooks.domain.source.ManifestResolver
 import com.example.myapplication.audiobooks.data.AudiobookRepository
 import com.example.myapplication.audiobooks.data.NarrationChain
+import com.example.myapplication.audiobooks.data.PositionHistoryStore
 import com.example.myapplication.audiobooks.domain.model.NarrationId
 import com.example.myapplication.audiobooks.domain.model.WorkId
 import com.example.myapplication.audiobooks.domain.model.TrackUriCodec
@@ -63,6 +65,7 @@ class AudiobookPlaybackService : MediaLibraryService() {
     private val torrents: com.example.myapplication.audiobooks.torrent.TorrentEngine by inject()
     private val downloadManager: AudiobookDownloadManager by inject()
     private val nocturnePrefs: com.example.myapplication.audiobooks.integration.NocturneBridgePrefs by inject()
+    private val positionHistory: PositionHistoryStore by inject()
     /** Каталог для Android Auto: «Продолжить» и «Библиотека», запуск книги по идентификатору. */
     private val browseTree by lazy {
         AudiobookBrowseTree(repository, chain) { false }
@@ -92,11 +95,15 @@ class AudiobookPlaybackService : MediaLibraryService() {
         )
     }
     private lateinit var player: ExoPlayer
+    private lateinit var sessionPlayer: Player
     private val silence = LeveledSilenceChain()
     private lateinit var session: MediaLibrarySession
     private lateinit var resumptionStore: PlaybackResumptionStore
     private lateinit var sleepTimer: SleepTimerController
     private var sleepRemainingMs = -1L
+    private var skipBackSec = DEFAULT_SKIP_BACK_SEC
+    private var skipForwardSec = DEFAULT_SKIP_FORWARD_SEC
+    private var lastEventSaveMs = 0L
     private val listenScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val listenRecorder = ListenSessionRecorder()
     private val recoveryScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -178,7 +185,10 @@ class AudiobookPlaybackService : MediaLibraryService() {
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             if (!playWhenReady) {
                 // Дочитанный файл - не пауза слушателя: откатывать после него нечего.
-                if (reason != Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) markPaused()
+                if (reason != Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
+                    markPaused()
+                    recordPositionCheckpoint("Paused")
+                }
             } else {
                 applySmartRewind()
             }
@@ -212,7 +222,15 @@ class AudiobookPlaybackService : MediaLibraryService() {
         }
 
         override fun onEvents(player: Player, events: Player.Events) {
-            if (player.currentMediaItem != null) saveAll()
+            val nowElapsed = SystemClock.elapsedRealtime()
+            val immediateSave = events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) ||
+                events.contains(Player.EVENT_POSITION_DISCONTINUITY) ||
+                events.contains(Player.EVENT_IS_PLAYING_CHANGED) ||
+                events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED)
+            if (player.currentMediaItem != null && (immediateSave || nowElapsed - lastEventSaveMs >= EVENT_SAVE_THROTTLE_MS)) {
+                lastEventSaveMs = nowElapsed
+                saveAll()
+            }
             if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) ||
                 events.contains(Player.EVENT_POSITION_DISCONTINUITY)) {
                 refreshChapterMetadata()
@@ -282,18 +300,49 @@ class AudiobookPlaybackService : MediaLibraryService() {
             }
         })
         applySilenceLevel(savedSilenceLevel())
-        voiceBoostEnabled = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(AudiobookSessionCommands.VOICE_BOOST, false)
+        val playerPrefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        voiceBoostEnabled = playerPrefs.getBoolean(AudiobookSessionCommands.VOICE_BOOST, false)
         eqPreset = VoiceEqPreset.fromOrdinal(
-            getSharedPreferences(PREFS, MODE_PRIVATE).getInt(AudiobookSessionCommands.EQ_PRESET, 0),
+            playerPrefs.getInt(AudiobookSessionCommands.EQ_PRESET, 0),
         )
-        shakeToExtendEnabled = getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean(AudiobookSessionCommands.SHAKE_TO_EXTEND, true)
+        shakeToExtendEnabled = playerPrefs.getBoolean(AudiobookSessionCommands.SHAKE_TO_EXTEND, true)
+        skipBackSec = playerPrefs.getInt(AudiobookSessionCommands.SKIP_BACK_SEC, DEFAULT_SKIP_BACK_SEC).coerceIn(5, 60)
+        skipForwardSec = playerPrefs.getInt(AudiobookSessionCommands.SKIP_FORWARD_SEC, DEFAULT_SKIP_FORWARD_SEC).coerceIn(5, 60)
         attachAudioEffects(player.audioSessionId)
-        sleepTimer = SleepTimerController(player, context = this) { remaining ->
-            sleepRemainingMs = remaining ?: -1L
-            publishSessionState()
-        }
+        sleepTimer = SleepTimerController(
+            player = player,
+            context = this,
+            onRemainingChanged = { remaining ->
+                sleepRemainingMs = remaining ?: -1L
+                publishSessionState()
+            },
+            onExpired = { recordPositionCheckpoint("Sleep timer") },
+        )
         sleepTimer.setShakeEnabled(shakeToExtendEnabled)
         player.addListener(playerListener)
+        sessionPlayer = object : ForwardingPlayer(player) {
+            override fun getSeekBackIncrement(): Long = skipBackSec * 1_000L
+
+            override fun getSeekForwardIncrement(): Long = skipForwardSec * 1_000L
+
+            override fun seekBack() {
+                val deltaMs = skipBackSec * 1_000L
+                val cur = currentPosition.coerceAtLeast(0L)
+                if (cur < 2_000L && hasPreviousMediaItem()) {
+                    seekToPreviousMediaItem()
+                } else {
+                    seekTo((cur - deltaMs).coerceAtLeast(0L))
+                }
+            }
+
+            override fun seekForward() {
+                val deltaMs = skipForwardSec * 1_000L
+                val cur = currentPosition.coerceAtLeast(0L)
+                val target = cur + deltaMs
+                val dur = duration.takeIf { it > 0L }
+                seekTo(if (dur != null) target.coerceAtMost(dur) else target)
+            }
+        }
 
         val launchApp = PendingIntent.getActivity(
             this,
@@ -304,7 +353,7 @@ class AudiobookPlaybackService : MediaLibraryService() {
         )
         // Системная карточка медиа: своя иконка уведомления и обложка-заглушка у книг без обложки.
         setMediaNotificationProvider(AudiobookNotificationProvider(this))
-        session = MediaLibrarySession.Builder(this, player, SessionCallback(resumptionStore))
+        session = MediaLibrarySession.Builder(this, sessionPlayer, SessionCallback(resumptionStore))
             .setSessionActivity(launchApp)
             .setSessionExtras(sessionState())
             .setBitmapLoader(AudiobookArtworkLoader(this))
@@ -330,14 +379,14 @@ class AudiobookPlaybackService : MediaLibraryService() {
             )
             add(
                 CommandButton.Builder(CommandButton.ICON_SKIP_BACK_15)
-                    .setDisplayName("−15")
+                    .setDisplayName("−$skipBackSec")
                     .setPlayerCommand(Player.COMMAND_SEEK_BACK)
                     .setSlots(CommandButton.SLOT_BACK)
                     .build(),
             )
             add(
                 CommandButton.Builder(CommandButton.ICON_SKIP_FORWARD_30)
-                    .setDisplayName("+30")
+                    .setDisplayName("+$skipForwardSec")
                     .setPlayerCommand(Player.COMMAND_SEEK_FORWARD)
                     .setSlots(CommandButton.SLOT_FORWARD)
                     .build(),
@@ -472,15 +521,38 @@ class AudiobookPlaybackService : MediaLibraryService() {
 
     private fun triggerBackgroundCaching() {
         if (!::player.isInitialized) return
-        torrents.refreshActiveWindows()
         val item = player.currentMediaItem
         val ref = item?.localConfiguration?.uri?.toString()?.let(TrackUriCodec::decode) ?: return
+        val vid = ref.variant.value
+        val needsTorrentWindows = vid.startsWith("magnet:") ||
+            vid.startsWith("audiobookbay:") ||
+            vid.startsWith("piratebay:") ||
+            downloadManager.downloads.value.values.any {
+                it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.CONNECTING
+            }
+        if (needsTorrentWindows) {
+            torrents.refreshActiveWindows()
+        }
         downloadManager.onPlaybackProgress(
             variantId = ref.variant,
             trackIndex = player.currentMediaItemIndex.coerceAtLeast(0),
             positionMs = player.currentPosition.coerceAtLeast(0L),
             durationMs = player.duration.takeIf { it > 0L } ?: 0L,
         )
+    }
+
+    private fun recordPositionCheckpoint(reason: String) {
+        if (!::player.isInitialized) return
+        val item = player.currentMediaItem ?: return
+        val narrationId = item.mediaMetadata.extras?.getString("narrationId") ?: return
+        val ref = item.localConfiguration?.uri?.toString()?.let(TrackUriCodec::decode) ?: return
+        val trackPos = player.currentPosition.coerceAtLeast(0L)
+        val globalMs = chapterTimeline?.takeIf { chapterVariant == ref.variant }?.toGlobal(ref.trackIndex, trackPos)
+            ?: trackPos
+        val chapterTitle = item.mediaMetadata.title?.toString().orEmpty()
+        listenScope.launch {
+            positionHistory.record(narrationId, globalMs, chapterTitle, reason)
+        }
     }
 
     override fun onDestroy() {
@@ -495,6 +567,7 @@ class AudiobookPlaybackService : MediaLibraryService() {
         recoveryScope.cancel()
         saveAll()
         flushListenSession(stopSession = true)
+        listenScope.cancel()
         runCatching { loudnessEnhancer?.release() }
         loudnessEnhancer = null
         runCatching { equalizer?.release() }
@@ -512,6 +585,8 @@ class AudiobookPlaybackService : MediaLibraryService() {
         putBoolean(AudiobookSessionCommands.VOICE_BOOST, voiceBoostEnabled)
         putInt(AudiobookSessionCommands.EQ_PRESET, eqPreset.ordinal)
         putBoolean(AudiobookSessionCommands.SHAKE_TO_EXTEND, shakeToExtendEnabled)
+        putInt(AudiobookSessionCommands.SKIP_BACK_SEC, skipBackSec)
+        putInt(AudiobookSessionCommands.SKIP_FORWARD_SEC, skipForwardSec)
         putString(AudiobookSessionCommands.SOURCE_NOTICE, sourceNotice)
         putInt(AudiobookSessionCommands.SOURCE_NOTICE_SEQ, sourceNoticeSeq)
     }
@@ -790,6 +865,7 @@ class AudiobookPlaybackService : MediaLibraryService() {
                 .add(AudiobookSessionCommands.setVoiceBoost)
                 .add(AudiobookSessionCommands.setEqPreset)
                 .add(AudiobookSessionCommands.setShakeToExtend)
+                .add(AudiobookSessionCommands.setSkipIntervals)
                 .build()
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
                 .setAvailableSessionCommands(commands)
@@ -847,6 +923,16 @@ class AudiobookPlaybackService : MediaLibraryService() {
                 }
                 AudiobookSessionCommands.setShakeToExtend.customAction -> {
                     setShakeToExtend(args.getBoolean(AudiobookSessionCommands.SHAKE_TO_EXTEND, true))
+                }
+                AudiobookSessionCommands.setSkipIntervals.customAction -> {
+                    skipBackSec = args.getInt(AudiobookSessionCommands.SKIP_BACK_SEC, skipBackSec).coerceIn(5, 60)
+                    skipForwardSec = args.getInt(AudiobookSessionCommands.SKIP_FORWARD_SEC, skipForwardSec).coerceIn(5, 60)
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                        .putInt(AudiobookSessionCommands.SKIP_BACK_SEC, skipBackSec)
+                        .putInt(AudiobookSessionCommands.SKIP_FORWARD_SEC, skipForwardSec)
+                        .apply()
+                    publishMediaButtons()
+                    publishSessionState()
                 }
                 else -> return super.onCustomCommand(session, controller, customCommand, args)
             }
@@ -954,6 +1040,7 @@ class AudiobookPlaybackService : MediaLibraryService() {
         const val DEAD_OUTPUT_MARGIN_MS = 2_500L
         const val DEAD_OUTPUT_MAX_REWIND_MS = 30_000L
         const val POSITION_SAVE_INTERVAL_MS = 5_000L
+        const val EVENT_SAVE_THROTTLE_MS = 2_000L
         const val CHAPTER_UPDATE_INTERVAL_MS = 1_000L
         const val PREFETCH_TICK_MS = 10_000L
         const val PREFS = "audiobook_player_options"
@@ -963,5 +1050,7 @@ class AudiobookPlaybackService : MediaLibraryService() {
         const val KEY_GLOBAL_SPEED = "global_speed"
         const val KEY_SPEED_PREFIX = "speed_"
         const val VOICE_BOOST_GAIN_MB = 450
+        const val DEFAULT_SKIP_BACK_SEC = 15
+        const val DEFAULT_SKIP_FORWARD_SEC = 30
     }
 }

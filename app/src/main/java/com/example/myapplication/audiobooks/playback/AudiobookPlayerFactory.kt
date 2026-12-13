@@ -63,15 +63,15 @@ object AudiobookPlayerFactory {
                 true,
             )
             .setHandleAudioBecomingNoisy(true)
-            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setWakeMode(C.WAKE_MODE_LOCAL)
             .setSeekBackIncrementMs(15_000L)
             .setSeekForwardIncrementMs(30_000L)
             .build()
             .apply { skipSilenceEnabled = false }
     }
 
-    private const val MIN_BUFFER_MS = 120_000
-    private const val MAX_BUFFER_MS = 300_000
+    private const val MIN_BUFFER_MS = 30_000
+    private const val MAX_BUFFER_MS = 90_000
     private const val BUFFER_FOR_PLAYBACK_MS = 250
     private const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 750
 }

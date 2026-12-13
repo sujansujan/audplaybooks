@@ -103,6 +103,29 @@ class AudiobookRepositoryTest {
         assertEquals(null, repository.localBook(opened.variantId))
     }
 
+    @Test
+    fun `markFinished and resetProgress update finishedWorkIds and continueListening`() = runBlocking {
+        val opened = repository.saveOpened(FakeSource, details("finish-test", listOf("Author"), "Narrator", title = "Finish Me"))
+        repository.setInLibrary(opened.workId, true)
+        repository.saveProgress(progress(opened, globalMs = 120_000L, finished = false))
+
+        assertTrue(opened.workId.value !in repository.finishedWorkIds().first())
+        assertTrue(repository.continueListening().first().any { it.workId == opened.workId })
+
+        now = 5_000L
+        repository.markFinished(opened.workId, opened.narrationId, opened.variantId, totalMs = 3_600_000L)
+        assertTrue(opened.workId.value in repository.finishedWorkIds().first())
+        assertTrue(repository.continueListening().first().none { it.workId == opened.workId })
+        assertEquals(true, repository.progress(opened.narrationId)?.finished)
+
+        now = 6_000L
+        repository.resetProgress(opened.workId, opened.narrationId, opened.variantId)
+        assertTrue(opened.workId.value !in repository.finishedWorkIds().first())
+        assertTrue(repository.continueListening().first().any { it.workId == opened.workId })
+        assertEquals(0L, repository.progress(opened.narrationId)?.globalMs)
+        assertEquals(false, repository.progress(opened.narrationId)?.finished)
+    }
+
     private fun details(key: String, authors: List<String>, narrator: String, title: String = "Солярис") =
         SourceBookDetails(
             book = SourceBook(SourceBookRef(FakeSource.id, key), title, authors, listOf(narrator), null, 3600),

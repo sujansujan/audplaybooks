@@ -9,39 +9,20 @@ import com.example.myapplication.audiobooks.domain.model.TrackUriCodec
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** Temporary local-only snapshot until audiobook_progress is introduced in AB-13. */
+/** Local snapshot for Media3 playback resumption, avoiding full queue JSON rewrites when unchanged. */
 class PlaybackResumptionStore(context: Context) {
     private val prefs = context.getSharedPreferences("audiobook_playback_resumption", Context.MODE_PRIVATE)
+    private var lastQueueSignature: String? = null
 
     fun save(player: Player) {
         val item = player.currentMediaItem ?: return
         val uri = item.localConfiguration?.uri ?: return
         if (!supported(uri)) return
-        val queue = JSONArray()
-        for (index in 0 until player.mediaItemCount) {
-            val queued = player.getMediaItemAt(index)
-            val queuedUri = queued.localConfiguration?.uri ?: return
-            if (!supported(queuedUri)) return
-            queue.put(JSONObject().apply {
-                put("uri", queuedUri.toString())
-                put("id", queued.mediaId)
-                put("title", queued.mediaMetadata.title?.toString())
-                put("album", queued.mediaMetadata.albumTitle?.toString())
-                put("artist", queued.mediaMetadata.artist?.toString())
-                put("displayTitle", queued.mediaMetadata.displayTitle?.toString())
-                // Без extras восстановленная из системы очередь теряла книгу: ни прогресса, ни автора.
-                queued.mediaMetadata.extras?.let { extras ->
-                    put("workId", extras.getString("workId"))
-                    put("narrationId", extras.getString("narrationId"))
-                    put("author", extras.getString(AudiobookMediaText.AUTHOR))
-                }
-                put("narrator", queued.mediaMetadata.albumArtist?.toString())
-                put("artwork", queued.mediaMetadata.artworkUri?.toString())
-                put("mime", queued.localConfiguration?.mimeType)
-            })
-        }
-        prefs.edit()
-            .putString(KEY_QUEUE, queue.toString())
+        val count = player.mediaItemCount
+        val firstId = if (count > 0) player.getMediaItemAt(0).mediaId else ""
+        val lastId = if (count > 0) player.getMediaItemAt(count - 1).mediaId else ""
+        val signature = "$count|$firstId|$lastId|${item.mediaId}|${item.mediaMetadata.title}"
+        val editor = prefs.edit()
             .putInt(KEY_INDEX, player.currentMediaItemIndex)
             .putString(KEY_URI, uri.toString())
             .putString(KEY_ID, item.mediaId)
@@ -49,7 +30,34 @@ class PlaybackResumptionStore(context: Context) {
             .putString(KEY_ALBUM, item.mediaMetadata.albumTitle?.toString())
             .putString(KEY_ARTIST, item.mediaMetadata.artist?.toString())
             .putLong(KEY_POSITION, player.currentPosition.coerceAtLeast(0L))
-            .apply()
+        if (signature != lastQueueSignature) {
+            val queue = JSONArray()
+            for (index in 0 until count) {
+                val queued = player.getMediaItemAt(index)
+                val queuedUri = queued.localConfiguration?.uri ?: return
+                if (!supported(queuedUri)) return
+                queue.put(JSONObject().apply {
+                    put("uri", queuedUri.toString())
+                    put("id", queued.mediaId)
+                    put("title", queued.mediaMetadata.title?.toString())
+                    put("album", queued.mediaMetadata.albumTitle?.toString())
+                    put("artist", queued.mediaMetadata.artist?.toString())
+                    put("displayTitle", queued.mediaMetadata.displayTitle?.toString())
+                    // Без extras восстановленная из системы очередь теряла книгу: ни прогресса, ни автора.
+                    queued.mediaMetadata.extras?.let { extras ->
+                        put("workId", extras.getString("workId"))
+                        put("narrationId", extras.getString("narrationId"))
+                        put("author", extras.getString(AudiobookMediaText.AUTHOR))
+                    }
+                    put("narrator", queued.mediaMetadata.albumArtist?.toString())
+                    put("artwork", queued.mediaMetadata.artworkUri?.toString())
+                    put("mime", queued.localConfiguration?.mimeType)
+                })
+            }
+            editor.putString(KEY_QUEUE, queue.toString())
+            lastQueueSignature = signature
+        }
+        editor.apply()
     }
 
     fun load(): Snapshot? {

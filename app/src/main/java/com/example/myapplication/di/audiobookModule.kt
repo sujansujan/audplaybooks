@@ -5,6 +5,7 @@ import com.example.myapplication.audiobooks.data.AudiobookBackupManager
 import com.example.myapplication.audiobooks.data.AudiobookDeleter
 import com.example.myapplication.audiobooks.data.AudiobookMarkerStore
 import com.example.myapplication.audiobooks.data.AudiobookRepository
+import com.example.myapplication.audiobooks.data.PositionHistoryStore
 import com.example.myapplication.audiobooks.data.BookCoverManager
 import com.example.myapplication.audiobooks.data.BookPeopleOverrides
 import com.example.myapplication.audiobooks.data.BookSearchAdder
@@ -62,6 +63,7 @@ val audiobookModule = module {
         TorrentEngine(ctx, isWifi = { NetworkState.isUnmeteredWifi(ctx) }, storageFolder = get())
     }
     single { AudiobookMarkerStore(get()) }
+    single { PositionHistoryStore(androidContext()) }
     single { TorrentReleaseCache(androidContext()) }
     single { NocturneBridgePrefs(androidContext()) }
     single { AudiobookBackupManager(androidContext(), get(), get(), get()) }

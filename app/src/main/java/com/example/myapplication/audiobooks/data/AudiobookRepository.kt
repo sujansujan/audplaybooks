@@ -22,6 +22,7 @@ import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
@@ -531,9 +532,9 @@ class AudiobookRepository(
         listenedMs: Long,
         bookMs: Long,
         deviceOffline: Boolean,
-    ) = io {
-        if (listenedMs <= 0L) return@io
-        if (q.narrationById(narrationId).executeAsOneOrNull() == null) return@io
+    ) = withContext(NonCancellable + Dispatchers.IO) {
+        if (listenedMs <= 0L) return@withContext
+        if (q.narrationById(narrationId).executeAsOneOrNull() == null) return@withContext
         runCatching {
             q.insertListenSession(
                 Audiobook_listen_session(
@@ -546,6 +547,57 @@ class AudiobookRepository(
                 ),
             )
         }
+    }
+
+    fun finishedWorkIds(): Flow<Set<String>> =
+        q.allProgress().asFlow().mapToList(Dispatchers.IO)
+            .map { rows -> rows.filter { it.finished != 0L }.mapTo(HashSet()) { it.work_id } }
+            .distinctUntilChanged()
+
+    suspend fun markFinished(
+        workId: WorkId,
+        narrationId: NarrationId,
+        variantId: VariantId?,
+        totalMs: Long?,
+    ) = withContext(NonCancellable + Dispatchers.IO) {
+        val old = q.progressByNarration(narrationId.value).executeAsOneOrNull()
+        val effectiveTotal = totalMs ?: old?.total_ms
+        q.upsertProgress(
+            Audiobook_progress(
+                narration_id = narrationId.value,
+                work_id = workId.value,
+                variant_id = variantId?.value ?: old?.variant_id,
+                global_ms = effectiveTotal ?: old?.global_ms ?: 0L,
+                chapter_idx = old?.chapter_idx ?: 0L,
+                chapter_offset_ms = 0L,
+                total_ms = effectiveTotal,
+                speed = old?.speed ?: 1.0,
+                finished = 1L,
+                updated_at = nowMs(),
+            ),
+        )
+    }
+
+    suspend fun resetProgress(
+        workId: WorkId,
+        narrationId: NarrationId,
+        variantId: VariantId?,
+    ) = withContext(NonCancellable + Dispatchers.IO) {
+        val old = q.progressByNarration(narrationId.value).executeAsOneOrNull()
+        q.upsertProgress(
+            Audiobook_progress(
+                narration_id = narrationId.value,
+                work_id = workId.value,
+                variant_id = variantId?.value ?: old?.variant_id,
+                global_ms = 0L,
+                chapter_idx = 0L,
+                chapter_offset_ms = 0L,
+                total_ms = old?.total_ms,
+                speed = old?.speed ?: 1.0,
+                finished = 0L,
+                updated_at = nowMs(),
+            ),
+        )
     }
 
     suspend fun listeningStats(nowMs: Long = nowMs()): ListeningStatsSummary = io {

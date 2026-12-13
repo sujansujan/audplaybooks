@@ -16,6 +16,7 @@ internal class SleepTimerController(
     private val player: ExoPlayer,
     private val context: Context? = null,
     private val onRemainingChanged: (Long?) -> Unit,
+    private val onExpired: () -> Unit = {},
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private var countdown: ListeningTimeCountdown? = null
@@ -54,6 +55,7 @@ internal class SleepTimerController(
             lastTickMs = now
             if (next == 0L) {
                 player.pause()
+                onExpired()
                 cancel()
                 return
             }

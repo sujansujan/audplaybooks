@@ -20,12 +20,15 @@ object AudiobookSessionCommands {
     const val VOICE_BOOST = "voice_boost"
     const val SHAKE_TO_EXTEND = "shake_to_extend"
     const val EQ_PRESET = "eq_preset"
+    const val SKIP_BACK_SEC = "skip_back_sec"
+    const val SKIP_FORWARD_SEC = "skip_forward_sec"
     val setSleepTimer = SessionCommand("vetro.audiobook.SET_SLEEP_TIMER", Bundle.EMPTY)
     val cancelSleepTimer = SessionCommand("vetro.audiobook.CANCEL_SLEEP_TIMER", Bundle.EMPTY)
     val setSkipSilence = SessionCommand("vetro.audiobook.SET_SKIP_SILENCE", Bundle.EMPTY)
     val setVoiceBoost = SessionCommand("vetro.audiobook.SET_VOICE_BOOST", Bundle.EMPTY)
     val setShakeToExtend = SessionCommand("vetro.audiobook.SET_SHAKE_TO_EXTEND", Bundle.EMPTY)
     val setEqPreset = SessionCommand("vetro.audiobook.SET_EQ_PRESET", Bundle.EMPTY)
+    val setSkipIntervals = SessionCommand("vetro.audiobook.SET_SKIP_INTERVALS", Bundle.EMPTY)
     val cycleSpeed = SessionCommand("vetro.audiobook.CYCLE_SPEED", Bundle.EMPTY)
     val toggleFavorite = SessionCommand("vetro.audiobook.TOGGLE_FAVORITE", Bundle.EMPTY)
 }

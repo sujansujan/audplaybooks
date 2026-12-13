@@ -36,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -61,6 +62,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.util.UnstableApi
 import com.example.myapplication.audiobooks.data.AudiobookBackupManager
 import com.example.myapplication.audiobooks.data.AudiobookRepository
+import com.example.myapplication.audiobooks.data.BackupFileInfo
 import java.text.DateFormat
 import java.util.Date
 import java.util.Locale
@@ -70,6 +72,7 @@ import com.example.myapplication.audiobooks.integration.NocturneBridgePrefs
 import com.example.myapplication.audiobooks.integration.NocturneContentProviderSync
 import com.example.myapplication.audiobooks.integration.NocturneDownloadWorker
 import com.example.myapplication.audiobooks.playback.AudiobookDownloadManager
+import com.example.myapplication.audiobooks.playback.AudiobookSessionCommands
 import com.example.myapplication.data.local.AppTheme
 import com.example.myapplication.data.local.AppThemePrefs
 import com.example.myapplication.network.AppLanguage
@@ -104,6 +107,7 @@ fun AudiobookSettingsSheet(
     val repository: AudiobookRepository = koinInject()
     val backupManager: AudiobookBackupManager = koinInject()
     val nocturnePrefs: NocturneBridgePrefs = koinInject()
+    val playerState: AudiobookPlayerState = koinInject()
     val folderPath by storageFolder.folderPath.collectAsStateWithLifecycle()
     val isShared by storageFolder.isSharedAccessible.collectAsStateWithLifecycle()
     val autoDownload by nocturnePrefs.autoDownloadEnabled.collectAsStateWithLifecycle()
@@ -126,14 +130,28 @@ fun AudiobookSettingsSheet(
     val outlineBorder = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
     val outlinedColors = ButtonDefaults.outlinedButtonColors(contentColor = ink)
 
-    var totalBytes by remember { mutableLongStateOf(downloadManager.totalStorageBytes()) }
+    var totalBytes by remember { mutableLongStateOf(0L) }
     var nocturneInstalled by remember { mutableStateOf(NocturneBridgePrefs.isNocturneInstalled(context)) }
     var syncingNocturne by remember { mutableStateOf(false) }
-    var backupInfo by remember { mutableStateOf(backupManager.existingBackupInfo()) }
+    var backupInfo by remember { mutableStateOf<BackupFileInfo?>(null) }
     var backupBusy by remember { mutableStateOf(false) }
+    val playerPrefs = remember(context) {
+        context.getSharedPreferences("audiobook_player_options", android.content.Context.MODE_PRIVATE)
+    }
+    var skipBackSec by remember {
+        mutableIntStateOf(playerPrefs.getInt(AudiobookSessionCommands.SKIP_BACK_SEC, 15).coerceIn(5, 60))
+    }
+    var skipForwardSec by remember {
+        mutableIntStateOf(playerPrefs.getInt(AudiobookSessionCommands.SKIP_FORWARD_SEC, 30).coerceIn(5, 60))
+    }
 
     LaunchedEffect(Unit) {
         nocturnePrefs.refreshPendingCount()
+        val (bytes, bInfo) = withContext(Dispatchers.IO) {
+            downloadManager.totalStorageBytes() to backupManager.existingBackupInfo()
+        }
+        totalBytes = bytes
+        backupInfo = bInfo
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -236,6 +254,66 @@ fun AudiobookSettingsSheet(
                     fontSize = 13.sp,
                     lineHeight = 19.sp,
                 )
+            }
+
+            // Playback Skip Intervals
+            SectionCard(isDark) {
+                Text(
+                    text = "Playback Skip Intervals",
+                    fontFamily = SnProFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                    color = ink,
+                    modifier = Modifier.semantics { heading() },
+                )
+                fun updateSkipIntervals(newBack: Int, newForward: Int) {
+                    skipBackSec = newBack
+                    skipForwardSec = newForward
+                    playerPrefs.edit()
+                        .putInt(AudiobookSessionCommands.SKIP_BACK_SEC, newBack)
+                        .putInt(AudiobookSessionCommands.SKIP_FORWARD_SEC, newForward)
+                        .apply()
+                    playerState.updateSkipIntervals(newBack, newForward)
+                    playerState.controller?.sendCustomCommand(
+                        AudiobookSessionCommands.setSkipIntervals,
+                        android.os.Bundle().apply {
+                            putInt(AudiobookSessionCommands.SKIP_BACK_SEC, newBack)
+                            putInt(AudiobookSessionCommands.SKIP_FORWARD_SEC, newForward)
+                        },
+                    )
+                }
+                Text(
+                    text = "Rewind step (long-press in player jumps −60s)",
+                    color = muted,
+                    fontFamily = SnProFamily,
+                    fontSize = 12.sp,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(5, 10, 15, 30, 45, 60).forEach { sec ->
+                        ChoiceChip("${sec}s", skipBackSec == sec) {
+                            updateSkipIntervals(sec, skipForwardSec)
+                        }
+                    }
+                }
+                Text(
+                    text = "Forward step (long-press in player jumps +60s)",
+                    color = muted,
+                    fontFamily = SnProFamily,
+                    fontSize = 12.sp,
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf(10, 15, 30, 45, 60).forEach { sec ->
+                        ChoiceChip("${sec}s", skipForwardSec == sec) {
+                            updateSkipIntervals(skipBackSec, sec)
+                        }
+                    }
+                }
             }
 
             // NocturneTXT Integration

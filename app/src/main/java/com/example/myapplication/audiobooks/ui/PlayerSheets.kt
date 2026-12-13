@@ -35,8 +35,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -65,12 +67,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.myapplication.audiobooks.data.AudiobookMarker
+import com.example.myapplication.audiobooks.data.PositionHistoryEntry
 import com.example.myapplication.audiobooks.domain.timeline.BookTimeline
 import com.example.myapplication.audiobooks.playback.AudiobookSessionCommands
 import com.example.myapplication.ui.shared.components.MotionBottomSheet
+import com.example.myapplication.ui.shared.theme.AppAlertDialog
 import com.example.myapplication.ui.shared.theme.IosDesign
 import com.example.myapplication.ui.shared.theme.SnProFamily
 import com.example.myapplication.ui.shared.theme.appSwitchColors
+import com.example.myapplication.ui.shared.theme.appTextFieldColors
 import com.example.myapplication.ui.shared.theme.isAppInDarkTheme
 import com.example.myapplication.utils.Haptic
 import com.example.myapplication.utils.performHaptic
@@ -750,6 +756,9 @@ internal fun ColumnScope.MoreSheetContent(
     markerCount: Int = 0,
     onMarkers: () -> Unit = {},
     onNarration: (() -> Unit)? = null,
+    onLockScreen: (() -> Unit)? = null,
+    onMarkFinished: (() -> Unit)? = null,
+    onRestartBook: (() -> Unit)? = null,
     /** «Субтитры · Текст книги»; null — пункта нет. */
     subtitlesLabel: String? = null,
     onSubtitles: () -> Unit = {},
@@ -761,6 +770,18 @@ internal fun ColumnScope.MoreSheetContent(
     val controller = state.controller ?: return
     SheetTitle(strings.moreTitle)
     Spacer(Modifier.height(14.dp))
+    if (onLockScreen != null) {
+        ActionRow("Pocket touch lock", R.drawable.ph_device_mobile, enabled = true, onClick = onLockScreen)
+        Spacer(Modifier.height(3.dp))
+    }
+    if (onMarkFinished != null) {
+        ActionRow("Mark as finished", R.drawable.ph_check, enabled = true, onClick = onMarkFinished)
+        Spacer(Modifier.height(3.dp))
+    }
+    if (onRestartBook != null) {
+        ActionRow("Restart from beginning", R.drawable.ph_arrow_counter_clockwise, enabled = true, onClick = onRestartBook)
+        Spacer(Modifier.height(3.dp))
+    }
     if (onNarration != null) {
         NavRow(strings.narrationTitle, R.drawable.ph_microphone, onNarration)
         Spacer(Modifier.height(3.dp))
@@ -858,23 +879,128 @@ private fun NavRow(title: String, icon: Int, onClick: () -> Unit) {
     }
 }
 
-// ---------- Bookmarks ----------
+// ---------- Bookmarks & Position History ----------
 
 @Composable
 internal fun ColumnScope.MarkersSheetContent(
     state: AudiobookPlayerState,
     strings: PlayerStrings,
-    markers: List<com.example.myapplication.audiobooks.data.AudiobookMarker>,
-    onDelete: (com.example.myapplication.audiobooks.data.AudiobookMarker) -> Unit,
+    markers: List<AudiobookMarker>,
+    history: List<PositionHistoryEntry> = emptyList(),
+    onDelete: (AudiobookMarker) -> Unit,
+    onEditNote: (AudiobookMarker, String?) -> Unit = { _, _ -> },
     onDismiss: () -> Unit,
 ) {
     val isDark = isAppInDarkTheme()
     val primary = MaterialTheme.colorScheme.primary
     val ink = MaterialTheme.colorScheme.onSurface
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    SheetTitle(strings.markersTitle, trailing = markers.size.toString())
+    var showHistory by remember { mutableStateOf(false) }
+    var editingMarker by remember { mutableStateOf<AudiobookMarker?>(null) }
+    var noteDraft by remember { mutableStateOf("") }
+
+    editingMarker?.let { target ->
+        AppAlertDialog(
+            onDismissRequest = { editingMarker = null },
+            title = { Text("Bookmark note (${formatClock(target.globalMs)})") },
+            text = {
+                OutlinedTextField(
+                    value = noteDraft,
+                    onValueChange = { noteDraft = it },
+                    placeholder = { Text("Add a note for this timestamp…") },
+                    singleLine = false,
+                    maxLines = 3,
+                    colors = appTextFieldColors(isDark),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onEditNote(target, noteDraft)
+                        editingMarker = null
+                    },
+                ) { Text("Save", color = primary) }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingMarker = null }) { Text("Cancel") }
+            },
+        )
+    }
+
+    SheetTitle(
+        text = if (showHistory) "Position History" else strings.markersTitle,
+        trailing = (if (showHistory) history.size else markers.size).toString(),
+    )
+    Spacer(Modifier.height(10.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Pill("Bookmarks (${markers.size})", selected = !showHistory) { showHistory = false }
+        Pill("History (${history.size})", selected = showHistory) { showHistory = true }
+    }
     Spacer(Modifier.height(14.dp))
     val timeline = state.timeline
+    if (showHistory) {
+        if (history.isEmpty()) {
+            Text(
+                text = "No position history yet. Pauses, seek jumps, and sleep timer stops appear here.",
+                color = muted,
+                fontFamily = SnProFamily,
+                fontSize = 14.sp,
+                modifier = Modifier.padding(vertical = 8.dp),
+            )
+            return
+        }
+        val nowWall = remember(history.size) { System.currentTimeMillis() }
+        LazyColumn(
+            flingBehavior = com.example.myapplication.ui.shared.theme.IosScroll.flingBehavior(),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.heightIn(max = 460.dp),
+        ) {
+            itemsIndexed(history) { i, entry ->
+                val shape = groupRowShape(i, history.size)
+                val ago = formatRelativeAgo(nowWall - entry.timestampMs)
+                val subtitle = listOfNotNull(
+                    entry.chapterTitle.takeIf { it.isNotBlank() },
+                    "${entry.reason} · $ago",
+                ).joinToString(" • ")
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(shape)
+                        .background(IosDesign.groupRowBackground(isDark))
+                        .border(BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)), shape)
+                        .clickable {
+                            state.seekToGlobal(entry.globalMs, reason = "From history")
+                            onDismiss()
+                        }
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PhIcon(R.drawable.ph_clock, 16.dp, primary)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            text = formatClock(entry.globalMs),
+                            color = ink,
+                            fontFamily = SnProFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.sp,
+                        )
+                        Text(
+                            text = subtitle,
+                            color = muted,
+                            fontFamily = SnProFamily,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
+        return
+    }
+
     if (markers.isEmpty()) {
         Text(
             text = "No bookmarks saved for this book yet.",
@@ -885,7 +1011,11 @@ internal fun ColumnScope.MarkersSheetContent(
         )
         return
     }
-    LazyColumn(flingBehavior = com.example.myapplication.ui.shared.theme.IosScroll.flingBehavior(), verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.heightIn(max = 460.dp)) {
+    LazyColumn(
+        flingBehavior = com.example.myapplication.ui.shared.theme.IosScroll.flingBehavior(),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.heightIn(max = 460.dp),
+    ) {
         itemsIndexed(markers, key = { _, m -> m.id }) { i, marker ->
             val chapter = timeline?.chapterAt(marker.globalMs)
             val shape = groupRowShape(i, markers.size)
@@ -896,7 +1026,7 @@ internal fun ColumnScope.MarkersSheetContent(
                     .background(IosDesign.groupRowBackground(isDark))
                     .border(BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)), shape)
                     .clickable {
-                        state.seekToGlobal(marker.globalMs)
+                        state.seekToGlobal(marker.globalMs, reason = "To bookmark")
                         onDismiss()
                     }
                     .padding(start = 14.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
@@ -905,21 +1035,73 @@ internal fun ColumnScope.MarkersSheetContent(
                 PhIcon(R.drawable.ph_bookmark_simple_fill, 16.dp, primary)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(formatClock(marker.globalMs), color = ink, fontFamily = SnProFamily,
-                        fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
+                    Text(
+                        formatClock(marker.globalMs),
+                        color = ink,
+                        fontFamily = SnProFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 15.sp,
+                    )
                     chapter?.let {
-                        Text(it.title, color = muted, fontFamily = SnProFamily, fontSize = 12.sp,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            it.title,
+                            color = muted,
+                            fontFamily = SnProFamily,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    marker.note?.takeIf { it.isNotBlank() }?.let { noteText ->
+                        Text(
+                            text = noteText,
+                            color = primary,
+                            fontFamily = SnProFamily,
+                            fontSize = 12.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
                     }
                 }
                 Box(
-                    Modifier.size(40.dp).clip(CircleShape).clickable { onDelete(marker) },
+                    Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            noteDraft = marker.note.orEmpty()
+                            editingMarker = marker
+                        }
+                        .semantics { contentDescription = "Edit bookmark note" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    PhIcon(R.drawable.ph_tag, 16.dp, if (marker.note.isNullOrBlank()) muted else primary)
+                }
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .clickable { onDelete(marker) }
+                        .semantics { contentDescription = "Delete bookmark" },
                     contentAlignment = Alignment.Center,
                 ) {
                     PhIcon(R.drawable.ph_x, 16.dp, muted)
                 }
             }
         }
+    }
+}
+
+private fun formatRelativeAgo(deltaMs: Long): String {
+    val sec = (deltaMs.coerceAtLeast(0L)) / 1000L
+    val min = sec / 60L
+    val hr = min / 60L
+    val day = hr / 24L
+    return when {
+        sec < 60L -> "Just now"
+        min < 60L -> "${min}m ago"
+        hr < 24L -> "${hr}h ago"
+        else -> "${day}d ago"
     }
 }
 

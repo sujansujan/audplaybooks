@@ -1,5 +1,6 @@
 package com.example.myapplication.audiobooks.ui.home
 
+import android.os.SystemClock
 import com.example.myapplication.utils.runSuspendCatching
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -73,6 +74,11 @@ class BooksHomeViewModel(
     val continueItems: StateFlow<List<ContinueItem>> = repository.continueListening()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val finishedWorks: StateFlow<Set<String>> = repository.finishedWorkIds()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet())
+
+    private var lastScanAtMs = 0L
+
     private val _content = MutableStateFlow<Map<String, CachedShelf>>(emptyMap())
     /** Ключ — `BooksCatalog.SHOWCASE_KEY` или ключ полки. */
     val content: StateFlow<Map<String, CachedShelf>> = _content.asStateFlow()
@@ -123,8 +129,11 @@ class BooksHomeViewModel(
         }
     }
 
-    fun scanSharedFolder() {
+    fun scanSharedFolder(force: Boolean = false) {
         if (_scanningShared.value) return
+        val now = SystemClock.elapsedRealtime()
+        if (!force && lastScanAtMs > 0L && now - lastScanAtMs < SCAN_DEBOUNCE_MS) return
+        lastScanAtMs = now
         _scanningShared.value = true
         viewModelScope.launch {
             try {
@@ -249,5 +258,6 @@ class BooksHomeViewModel(
 
     private companion object {
         const val WEEK_MS = 7 * 24 * 60 * 60 * 1000L
+        const val SCAN_DEBOUNCE_MS = 30_000L
     }
 }

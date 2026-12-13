@@ -101,6 +101,7 @@ private enum class LibraryFilter(val label: String) {
     ALL("All"),
     DOWNLOADED("Offline"),
     IN_PROGRESS("In Progress"),
+    FINISHED("Finished"),
 }
 
 private enum class LibrarySort(val label: String) {
@@ -139,6 +140,7 @@ fun BooksHomeScreen(
     val importProblem by vm.importProblem.collectAsStateWithLifecycle()
     val scanningShared by vm.scanningShared.collectAsStateWithLifecycle()
     val stats by vm.stats.collectAsStateWithLifecycle()
+    val finishedWorks by vm.finishedWorks.collectAsStateWithLifecycle()
     val downloadsMap by downloadManager.downloads.collectAsStateWithLifecycle()
 
     var filter by remember { mutableStateOf(LibraryFilter.ALL) }
@@ -222,7 +224,7 @@ fun BooksHomeScreen(
     }
 
     val books = library.orEmpty()
-    val filteredBooks = remember(books, filter, sort, searchQuery, downloadsMap, continueByVariant) {
+    val filteredBooks = remember(books, filter, sort, searchQuery, downloadsMap, continueByVariant, finishedWorks) {
         val query = searchQuery.trim().lowercase()
         val byFilter = when (filter) {
             LibraryFilter.ALL -> books
@@ -235,6 +237,7 @@ fun BooksHomeScreen(
             LibraryFilter.IN_PROGRESS -> books.filter { b ->
                 b.variantId?.value?.let { continueByVariant.containsKey(it) } == true
             }
+            LibraryFilter.FINISHED -> books.filter { b -> b.workId.value in finishedWorks }
         }
         val byQuery = if (query.isEmpty()) byFilter else byFilter.filter { b ->
             b.title.contains(query, ignoreCase = true) ||
@@ -314,7 +317,7 @@ fun BooksHomeScreen(
                             isDark = isDark,
                             onClick = {
                                 if (!scanningShared) {
-                                    vm.scanSharedFolder()
+                                    vm.scanSharedFolder(force = true)
                                     MiniNotif.show(context, "Scanning shared audiobook folder…")
                                 }
                             },
@@ -489,6 +492,7 @@ fun BooksHomeScreen(
                             book = book,
                             download = dl,
                             progress = prog,
+                            finished = book.workId.value in finishedWorks,
                             strings = strings,
                             isDark = isDark,
                             onClick = { openDetails(book) },
@@ -506,6 +510,7 @@ fun BooksHomeScreen(
                         book = book,
                         download = dl,
                         progress = prog,
+                        finished = book.workId.value in finishedWorks,
                         strings = strings,
                         isDark = isDark,
                         onClick = { openDetails(book) },
@@ -683,6 +688,7 @@ private fun LibraryBookCard(
     book: LibraryBook,
     download: BookDownloadState?,
     progress: ContinueItem?,
+    finished: Boolean,
     strings: BooksHomeStrings,
     isDark: Boolean,
     onClick: () -> Unit,
@@ -766,6 +772,23 @@ private fun LibraryBookCard(
                             Text(
                                 text = "Offline",
                                 color = successColor,
+                                fontFamily = SnProFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 11.sp,
+                            )
+                        }
+                    }
+                    if (finished) {
+                        val accent = MaterialTheme.colorScheme.primary
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(accent.copy(alpha = 0.18f))
+                                .padding(horizontal = 7.dp, vertical = 3.dp),
+                        ) {
+                            Text(
+                                text = "Finished",
+                                color = accent,
                                 fontFamily = SnProFamily,
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 11.sp,

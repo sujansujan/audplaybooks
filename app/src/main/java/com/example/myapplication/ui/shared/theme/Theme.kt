@@ -14,21 +14,10 @@ import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
-import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
-import com.phnem.vetro.R
 
-// Более «строгий»/формальный шрифт (референс — системный SF/Inter-подобный сан-сериф).
-// Системный upright sans-serif вместо SN Pro: у SN Pro Normal/Medium маппились на *italic*
-// (snpro_mediumitalic), из-за чего почти весь текст читался с наклоном/неформально, а upright
-// regular в проекте не бундлился. Единый источник правды — меняется во всём приложении.
-// Чтобы вернуть SN Pro — восстановить FontFamily(Font(...)) ниже.
 val SnProFamily = FontFamily.SansSerif
-
-/** Display-шрифт для splash wordmark «Vetro». */
-val AsgrikeFamily = FontFamily(Font(R.font.asgrike, FontWeight.Normal))
 
 /** Тёмная ли тема [OneUiTheme]; null — вне темы приложения. */
 private val LocalAppDarkTheme = staticCompositionLocalOf<Boolean?> { null }

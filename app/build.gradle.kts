@@ -106,21 +106,15 @@ dependencies {
     implementation(libs.coil.network.okhttp)
 
     implementation(libs.media3.exoplayer)
-    implementation(libs.media3.ui)
-    implementation(libs.media3.ui.compose)
     implementation(libs.media3.session)
     implementation(libs.media3.inspector)
     implementation(libs.media3.datasource.okhttp)
     implementation(libs.jsoup)
     implementation(libs.androidx.documentfile)
-    implementation(libs.androidx.palette)
 
     implementation(libs.navigation.compose)
     implementation(libs.activity.compose)
     implementation(libs.datastore.preferences)
-    implementation(libs.androidx.graphics.path)
-    implementation(libs.androidx.security.crypto)
-    implementation(libs.tink.android)
     implementation(libs.backdrop)
 
     implementation(libs.androidx.core.ktx)
@@ -130,13 +124,8 @@ dependencies {
 
     implementation(platform(libs.okhttp.bom))
     implementation(libs.okhttp)
-    implementation(libs.okhttp.brotli)
-    implementation(libs.okhttp.zstd)
-    implementation(libs.zstd.kmp.okio)
     implementation(libs.kotlinx.coroutines.android)
-    implementation(libs.kotlinx.serialization.json.okio)
     implementation(libs.kotlinx.serialization.json)
-    implementation(libs.kotlinx.collections.immutable)
 
     implementation(libs.libtorrent4j)
     implementation(libs.libtorrent4j.android.arm64)

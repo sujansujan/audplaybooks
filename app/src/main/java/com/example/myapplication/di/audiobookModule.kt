@@ -9,8 +9,6 @@ import com.example.myapplication.audiobooks.data.PositionHistoryStore
 import com.example.myapplication.audiobooks.data.BookCoverManager
 import com.example.myapplication.audiobooks.data.BookPeopleOverrides
 import com.example.myapplication.audiobooks.data.BookSearchAdder
-import com.example.myapplication.audiobooks.data.BooksCatalog
-import com.example.myapplication.audiobooks.data.CachedShelf
 import com.example.myapplication.audiobooks.data.NarrationChain
 import com.example.myapplication.audiobooks.data.local.AudiobookStorageFolder
 import com.example.myapplication.audiobooks.data.local.EmbeddedChapterReader
@@ -154,18 +152,6 @@ val audiobookModule = module {
         )
     }
 
-    single {
-        BooksCatalog(
-            sources = get(named(AUDIOBOOK_SOURCES)),
-            store = JsonMapFileStore(
-                File(androidContext().filesDir, "audiobooks/catalog.json"),
-                CachedShelf.serializer(),
-                "BooksCatalog",
-            ),
-            search = get(),
-        )
-    }
-
     single { AudiobookPlayerState() }
     single {
         val ctx = androidContext()
@@ -175,7 +161,7 @@ val audiobookModule = module {
     single { LocalLibraryImporter(get(), get(), get(), get(named(AUDIOBOOK_SOURCES)), get(), get()) }
     single { AudiobookDeleter(get(), get(), get(), get(), get(), get()) }
 
-    viewModel { BooksHomeViewModel(get(), get(), get(), get(), get(), sharedFolderSource = get(), downloadManager = get(), deleter = get(), covers = get(), resolver = get()) }
+    viewModel { BooksHomeViewModel(get(), get(), get(), sharedFolderSource = get(), downloadManager = get(), deleter = get(), covers = get(), resolver = get()) }
     viewModel { (source: String, key: String, title: String) ->
         BookDetailsViewModel(
             source,

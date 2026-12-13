@@ -53,12 +53,64 @@ class BooksHomeViewModel(
     private val _stats = MutableStateFlow<ListeningStatsSummary?>(null)
     val stats: StateFlow<ListeningStatsSummary?> = _stats.asStateFlow()
 
+    /** Сколько папок сейчас добавляется (0 — ничего): для строки «Добавляю…» под заголовком. */
+    private val _importing = MutableStateFlow(0)
+    val importing: StateFlow<Int> = _importing.asStateFlow()
+
+    private val _importProblem = MutableStateFlow<LocalLibraryImporter.ImportResult?>(null)
+    /** Часть папки не добавилась: сколько удалось и сколько нет. null — сообщать нечего. */
+    val importProblem: StateFlow<LocalLibraryImporter.ImportResult?> = _importProblem.asStateFlow()
+
+    /**
+     * Библиотека пользователя (свои папки и избранное). null — ещё не прочитана: пока так, дом не
+     * решает, что показывать, и не мигает витриной у того, у кого библиотека есть.
+     */
+    val library: StateFlow<List<LibraryBook>?> = repository.library()
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val shelves: List<CatalogShelf> = catalog.shelves
+
+    val continueItems: StateFlow<List<ContinueItem>> = repository.continueListening()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val _content = MutableStateFlow<Map<String, CachedShelf>>(emptyMap())
+    /** Ключ — `BooksCatalog.SHOWCASE_KEY` или ключ полки. */
+    val content: StateFlow<Map<String, CachedShelf>> = _content.asStateFlow()
+
+    /** Полки, которые не удалось загрузить: карточка говорит об этом и повторяет по нажатию. */
+    private val _failed = MutableStateFlow<Set<String>>(emptySet())
+    val failed: StateFlow<Set<String>> = _failed.asStateFlow()
+
+    private val _weekListenedMs = MutableStateFlow(0L)
+    val weekListenedMs: StateFlow<Long> = _weekListenedMs.asStateFlow()
+
+    private val _launch = MutableStateFlow<LaunchState>(LaunchState.Idle)
+    val launch: StateFlow<LaunchState> = _launch.asStateFlow()
+
     private val coverSemaphore = Semaphore(2)
     private var prewarmedVariant: String? = null
 
     init {
         viewModelScope.launch { scanSharedFolder() }
         refreshStats()
+        viewModelScope.launch {
+            library.collect { list ->
+                if (!list.isNullOrEmpty()) {
+                    ensureMissingCovers(list)
+                }
+            }
+        }
+        viewModelScope.launch {
+            continueItems.collect { list ->
+                val vid = list.firstOrNull()?.variantId ?: return@collect
+                if (prewarmedVariant != vid.value) {
+                    prewarmedVariant = vid.value
+                    viewModelScope.launch(Dispatchers.IO) {
+                        runSuspendCatching { resolver?.manifest(vid) }
+                    }
+                }
+            }
+        }
     }
 
     fun refreshStats() {
@@ -97,34 +149,6 @@ class BooksHomeViewModel(
         }
     }
 
-    /**
-     * Библиотека пользователя (свои папки и избранное). null — ещё не прочитана: пока так, дом не
-     * решает, что показывать, и не мигает витриной у того, у кого библиотека есть.
-     */
-    val library: StateFlow<List<LibraryBook>?> = repository.library()
-        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
-
-    init {
-        viewModelScope.launch {
-            library.collect { list ->
-                if (!list.isNullOrEmpty()) {
-                    ensureMissingCovers(list)
-                }
-            }
-        }
-        viewModelScope.launch {
-            continueItems.collect { list ->
-                val vid = list.firstOrNull()?.variantId ?: return@collect
-                if (prewarmedVariant != vid.value) {
-                    prewarmedVariant = vid.value
-                    viewModelScope.launch(Dispatchers.IO) {
-                        runSuspendCatching { resolver?.manifest(vid) }
-                    }
-                }
-            }
-        }
-    }
-
     private fun ensureMissingCovers(books: List<LibraryBook>) {
         val mgr = covers ?: return
         val missing = books.filter { b ->
@@ -143,14 +167,6 @@ class BooksHomeViewModel(
             }
         }
     }
-
-    /** Сколько папок сейчас добавляется (0 — ничего): для строки «Добавляю…» под заголовком. */
-    private val _importing = MutableStateFlow(0)
-    val importing: StateFlow<Int> = _importing.asStateFlow()
-
-    private val _importProblem = MutableStateFlow<LocalLibraryImporter.ImportResult?>(null)
-    /** Часть папки не добавилась: сколько удалось и сколько нет. null — сообщать нечего. */
-    val importProblem: StateFlow<LocalLibraryImporter.ImportResult?> = _importProblem.asStateFlow()
 
     fun consumeImportProblem() {
         _importProblem.value = null
@@ -178,25 +194,6 @@ class BooksHomeViewModel(
         if (_launch.value is LaunchState.Starting) return
         start(variant.value) { launcher.playLocal(OpenedBook(book.workId, narration, variant)) }
     }
-
-    val shelves: List<CatalogShelf> = catalog.shelves
-
-    val continueItems: StateFlow<List<ContinueItem>> = repository.continueListening()
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
-
-    private val _content = MutableStateFlow<Map<String, CachedShelf>>(emptyMap())
-    /** Ключ — `BooksCatalog.SHOWCASE_KEY` или ключ полки. */
-    val content: StateFlow<Map<String, CachedShelf>> = _content.asStateFlow()
-
-    /** Полки, которые не удалось загрузить: карточка говорит об этом и повторяет по нажатию. */
-    private val _failed = MutableStateFlow<Set<String>>(emptySet())
-    val failed: StateFlow<Set<String>> = _failed.asStateFlow()
-
-    private val _weekListenedMs = MutableStateFlow(0L)
-    val weekListenedMs: StateFlow<Long> = _weekListenedMs.asStateFlow()
-
-    private val _launch = MutableStateFlow<LaunchState>(LaunchState.Idle)
-    val launch: StateFlow<LaunchState> = _launch.asStateFlow()
 
     fun retry(key: String) = Unit
 

@@ -55,6 +55,7 @@ abstract class TorrentAudiobookSource(
         val tracks = ArrayList<AudioTrack>(audio.size)
         val chapters = ArrayList<Chapter>(audio.size)
         var start = 0L
+        var hasUninspectedSingleFile = false
         for ((i, fileIndex) in audio.withIndex()) {
             val estimatedMs = durationsSec[i] * 1000L
             val completedFile = if (localAudioInspector != null) {
@@ -73,6 +74,9 @@ abstract class TorrentAudiobookSource(
                 sizeBytes = sizes[i],
             )
             val embedded = inspected?.second.orEmpty()
+            if (audio.size == 1 && completedFile == null && embedded.isEmpty()) {
+                hasUninspectedSingleFile = true
+            }
             if (embedded.isEmpty()) {
                 val baseName = fileName.substringBeforeLast('.')
                 chapters += Chapter(
@@ -98,7 +102,7 @@ abstract class TorrentAudiobookSource(
             tracks = tracks,
             chapters = chapters,
             resolvedAt = nowMs(),
-            expiresAt = null,
+            expiresAt = if (hasUninspectedSingleFile) nowMs() + UNINSPECTED_TTL_MS else null,
         )
     }
 
@@ -122,5 +126,6 @@ abstract class TorrentAudiobookSource(
 
     private companion object {
         const val DEFAULT_KBPS = 64
+        const val UNINSPECTED_TTL_MS = 5 * 60_000L
     }
 }

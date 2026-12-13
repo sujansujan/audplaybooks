@@ -79,4 +79,46 @@ class ManifestDiskCacheTest {
         file.delete()
         assertNull(reloaded.get(variant))
     }
+
+    @Test
+    fun `evicts legacy schemaVersion 1 cache entries so chapters re-parse cleanly`() = runBlocking {
+        val file = File(tempDir, "legacy.m4b").apply { writeText("audio") }
+        val fileUri = file.toURI().toString()
+        val store = JsonMapFileStore(
+            File(tempDir, "manifest_cache_legacy.json"),
+            CachedManifest.serializer(),
+            "ManifestLegacy",
+        )
+        val cache = ManifestDiskCache(store) { true }
+        val legacyVariant = VariantId("shared-dir:legacy")
+        store.update {
+            it + (legacyVariant.value to CachedManifest(
+                variant = legacyVariant.value,
+                tracks = listOf(CachedTrack(0, fileUri, durationMs = 60_000L)),
+                chapters = listOf(CachedChapter(0, "Only track", 0L, 60_000L)),
+                resolvedAt = 1_000L,
+                schemaVersion = 1,
+            ))
+        }
+
+        // Legacy entry should be evicted cleanly on read
+        assertNull(cache.get(legacyVariant))
+
+        // Writing via put() upgrades to CURRENT_SCHEMA_VERSION and reloads normally
+        val updatedManifest = MediaManifest(
+            variant = legacyVariant,
+            tracks = listOf(AudioTrack(0, fileUri, mimeType = "audio/mp4", durationMs = 60_000L, sizeBytes = 5L)),
+            chapters = listOf(
+                Chapter(0, "Chapter 1", 0L, 30_000L),
+                Chapter(1, "Chapter 2", 30_000L, 30_000L),
+            ),
+            resolvedAt = 2_000L,
+            expiresAt = null,
+        )
+        cache.put(updatedManifest)
+        val reloaded = cache.get(legacyVariant)
+        assertNotNull(reloaded)
+        assertEquals(2, reloaded?.chapters?.size)
+        assertEquals(ManifestDiskCache.CURRENT_SCHEMA_VERSION, store[legacyVariant.value]?.schemaVersion)
+    }
 }

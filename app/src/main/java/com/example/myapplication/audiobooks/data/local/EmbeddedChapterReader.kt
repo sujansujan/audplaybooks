@@ -9,6 +9,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.extractor.metadata.Chapter as MediaChapter
 import androidx.media3.inspector.MetadataRetriever
 import java.io.File
+import java.io.FileInputStream
 import java.util.concurrent.TimeUnit
 
 data class EmbeddedChapter(
@@ -24,14 +25,24 @@ data class EmbeddedChapter(
  */
 @UnstableApi
 object EmbeddedChapterReader {
-    val CHAPTER_FORMATS = setOf("mp3", "m4b", "m4a")
+    val CHAPTER_FORMATS = setOf("mp3", "m4b", "m4a", "mp4")
+    val MP4_FORMATS = setOf("m4b", "m4a", "mp4")
     private const val INSPECT_TIMEOUT_SECONDS = 15L
 
     fun readChapters(
         context: Context,
         file: File,
         trackDurationMs: Long? = null,
-    ): List<EmbeddedChapter> = readChapters(context, Uri.fromFile(file), file.name, trackDurationMs)
+    ): List<EmbeddedChapter> {
+        val ext = file.extension.lowercase()
+        if (ext in MP4_FORMATS) {
+            val mp4Chapters = Mp4ChapterParser.parse(file)
+            if (mp4Chapters.isNotEmpty()) {
+                return normalizeChapters(mp4Chapters, trackDurationMs)
+            }
+        }
+        return readChapters(context, Uri.fromFile(file), file.name, trackDurationMs)
+    }
 
     fun readChapters(
         context: Context,
@@ -41,6 +52,20 @@ object EmbeddedChapterReader {
     ): List<EmbeddedChapter> {
         val ext = fileName.substringAfterLast('.', "").lowercase()
         if (ext !in CHAPTER_FORMATS) return emptyList()
+        if (ext in MP4_FORMATS) {
+            val mp4Chapters = when (uri.scheme?.lowercase()) {
+                "file" -> uri.path?.let(::File)?.takeIf { it.isFile }?.let(Mp4ChapterParser::parse).orEmpty()
+                "content" -> runCatching {
+                    context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                        FileInputStream(pfd.fileDescriptor).channel.use(Mp4ChapterParser::parse)
+                    }.orEmpty()
+                }.getOrDefault(emptyList())
+                else -> emptyList()
+            }
+            if (mp4Chapters.isNotEmpty()) {
+                return normalizeChapters(mp4Chapters, trackDurationMs)
+            }
+        }
         val raw = runCatching {
             MetadataRetriever.Builder(context, MediaItem.fromUri(uri)).build().use { retriever ->
                 val groups = retriever.retrieveTrackGroups().get(INSPECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)

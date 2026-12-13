@@ -26,9 +26,11 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -595,6 +597,12 @@ fun AudiobookPlayerHost(language: AppLanguage = AppLanguage.EN, modifier: Modifi
                             state, strings, favorite, ::toggleFavorite,
                             markerCount = markers.size,
                             onMarkers = { openSheet(PlayerSheet.MARKERS) },
+                            onNarration = {
+                                narration = NarrationChoice()
+                                narrationJob?.cancel()
+                                narrationJob = scope.launch { narration = findNarrations(book, sources, search) }
+                                openSheet(PlayerSheet.NARRATION)
+                            },
                             coverBusy = coverBusy,
                             onReloadCover = {
                                 val workId = book.workId
@@ -778,8 +786,9 @@ private fun MiniPlayerContent(
     }
 }
 
-// ---------- Poweramp Full Player ----------
+// ---------- Frictionless Full Player ----------
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun FullPlayerContent(
     book: PlayingBook,
@@ -835,6 +844,11 @@ private fun FullPlayerContent(
     }
     var smartRewind by remember { mutableStateOf(prefs.getBoolean("smart_rewind", true)) }
 
+    fun quickBookmark() {
+        onAddMarker()
+        MiniNotif.show(context, "Bookmark saved")
+    }
+
     fun skipChapter(delta: Int) {
         performHaptic(view, Haptic.Light)
         val chapters = state.timeline?.chapters.orEmpty()
@@ -854,22 +868,32 @@ private fun FullPlayerContent(
     }
 
     var seeking by remember(book.mediaId, pos.index) { mutableFloatStateOf(-1f) }
+    var fineScrub by remember(book.mediaId, pos.index) { mutableStateOf(false) }
     val fraction = if (seeking >= 0f) seeking else pos.durationMs?.takeIf { it > 0 }?.let { pos.positionMs.toFloat() / it } ?: 0f
 
     Column(
         modifier
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(horizontal = 18.dp, vertical = 8.dp),
+            .padding(horizontal = 20.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // 1. Poweramp Top Header Bar
+        // 1. Minimal Calm Top Bar
+        val overallTotal = state.timeline?.totalMs?.takeIf { it > 0L }
+        val progressPillText = if (overallTotal != null && nowGlobal != null) {
+            val pct = ((nowGlobal.toFloat() / overallTotal) * 100).toInt().coerceIn(0, 100)
+            val adjLeft = speedAdjustedMs((overallTotal - nowGlobal).coerceAtLeast(0L), book.speed)
+            "$pct% · ${formatDurationCompact(adjLeft)} left"
+        } else {
+            val pct = pos.durationMs?.takeIf { it > 0L }?.let { ((pos.positionMs.toFloat() / it) * 100).toInt().coerceIn(0, 100) } ?: 0
+            "Book $pct%"
+        }
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            PowerampCircleAction(
+            PlayerCircleAction(
                 bg = chipBg,
                 border = outline,
                 description = strings.collapse,
@@ -880,33 +904,37 @@ private fun FullPlayerContent(
                 PhIcon(R.drawable.ph_caret_down, 20.dp, ink)
             }
             Box(
-                Modifier
-                    .weight(1f)
-                    .defaultMinSize(minHeight = 40.dp)
-                    .clip(CircleShape)
-                    .background(chipBg.copy(alpha = 0.85f))
-                    .border(1.dp, outline.copy(alpha = 0.55f), CircleShape)
-                    .clickable(enabled = interactive) { onSheet(PlayerSheet.CHAPTERS) }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                Modifier.weight(1f),
                 contentAlignment = Alignment.Center,
             ) {
-                Text(
-                    text = "CH ${pos.index + 1}/${pos.count.coerceAtLeast(1)} · ${formatSpeed(book.speed)}",
-                    color = ink,
-                    fontFamily = SnProFamily,
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = 13.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Box(
+                    Modifier
+                        .defaultMinSize(minHeight = 36.dp)
+                        .clip(CircleShape)
+                        .background(chipBg.copy(alpha = 0.8f))
+                        .border(1.dp, outline.copy(alpha = 0.45f), CircleShape)
+                        .clickable(enabled = interactive) { onSheet(PlayerSheet.CHAPTERS) }
+                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = progressPillText,
+                        color = ink,
+                        fontFamily = SnProFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
-            PowerampCircleAction(
+            PlayerCircleAction(
                 bg = if (markedHere) accent.copy(alpha = 0.22f) else chipBg,
                 border = if (markedHere) accent else outline,
                 description = strings.addMarker,
                 size = 44.dp,
                 enabled = interactive,
-                onClick = onAddMarker,
+                onClick = ::quickBookmark,
             ) {
                 PhIcon(
                     if (markedHere) R.drawable.ph_bookmark_simple_fill else R.drawable.ph_bookmark_simple,
@@ -914,23 +942,19 @@ private fun FullPlayerContent(
                     if (markedHere) accent else ink,
                 )
             }
-            PowerampCircleAction(
-                bg = if (favorite) favColor.copy(alpha = 0.2f) else chipBg,
-                border = if (favorite) favColor else outline,
-                description = strings.favorite,
+            PlayerCircleAction(
+                bg = chipBg,
+                border = outline,
+                description = strings.moreTitle,
                 size = 44.dp,
                 enabled = interactive,
-                onClick = onFavorite,
+                onClick = { onSheet(PlayerSheet.MORE) },
             ) {
-                PhIcon(
-                    if (favorite) R.drawable.ph_heart_fill else R.drawable.ph_heart,
-                    20.dp,
-                    if (favorite) favColor else ink,
-                )
+                PhIcon(R.drawable.ph_dots_three_vertical, 20.dp, ink)
             }
         }
 
-        // 2. Hero Framed Artwork (swipe left/right to jump chapters, long-press for cover menu)
+        // 2. Clean Hero Framed Artwork (swipe chapter, double-tap sides +-15/30s, long-press More)
         BoxWithConstraints(
             modifier = Modifier
                 .weight(1f)
@@ -938,15 +962,15 @@ private fun FullPlayerContent(
                 .padding(vertical = 10.dp),
             contentAlignment = Alignment.Center,
         ) {
-            val artSide = minOf(maxWidth - 16.dp, maxHeight).coerceAtMost(290.dp).coerceAtLeast(140.dp)
+            val artSide = minOf(maxWidth - 20.dp, maxHeight).coerceAtMost(280.dp).coerceAtLeast(140.dp)
             var dragX by remember { mutableFloatStateOf(0f) }
             Box(
                 modifier = Modifier
                     .size(artSide)
-                    .shadow(16.dp, RoundedCornerShape(22.dp))
-                    .clip(RoundedCornerShape(22.dp))
+                    .shadow(18.dp, RoundedCornerShape(24.dp))
+                    .clip(RoundedCornerShape(24.dp))
                     .background(surface)
-                    .border(1.dp, outline.copy(alpha = 0.65f), RoundedCornerShape(22.dp))
+                    .border(1.dp, outline.copy(alpha = 0.55f), RoundedCornerShape(24.dp))
                     .pointerInput(book.mediaId, pos.index, interactive) {
                         if (!interactive) return@pointerInput
                         detectHorizontalDragGestures(
@@ -965,15 +989,24 @@ private fun FullPlayerContent(
                     }
                     .pointerInput(interactive) {
                         if (!interactive) return@pointerInput
-                        detectTapGestures(onLongPress = { onSheet(PlayerSheet.MORE) })
+                        detectTapGestures(
+                            onDoubleTap = { offset ->
+                                performHaptic(view, Haptic.Light)
+                                if (offset.x < size.width / 2f) state.seekBack() else state.seekForward()
+                            },
+                            onLongPress = { onSheet(PlayerSheet.MORE) },
+                        )
                     },
             ) {
                 BookArt(book.artworkUri, Modifier.fillMaxSize())
             }
         }
 
-        // 3. Track / Chapter / Book Metadata
+        // 3. Title, People & Dedicated Interactive Chapter Navigation Bar
         val chapterTitle = pos.chapter?.title?.takeIf { it.isNotBlank() } ?: "Chapter ${pos.index + 1}"
+        val chapterCount = pos.count.coerceAtLeast(1)
+        val canPrevChapter = interactive && (pos.index > 0 || pos.positionMs > 4_000L)
+        val canNextChapter = interactive && pos.index < chapterCount - 1
         val peopleLine = listOf(book.author, book.narrator)
             .filter { it.isNotBlank() }
             .distinct()
@@ -993,18 +1026,8 @@ private fun FullPlayerContent(
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
             )
-            Spacer(Modifier.height(3.dp))
-            Text(
-                text = chapterTitle,
-                color = accent,
-                fontFamily = SnProFamily,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 14.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-            )
             if (peopleLine.isNotBlank()) {
+                Spacer(Modifier.height(2.dp))
                 Text(
                     text = peopleLine,
                     color = muted,
@@ -1015,20 +1038,105 @@ private fun FullPlayerContent(
                     textAlign = TextAlign.Center,
                 )
             }
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PlayerCircleAction(
+                    bg = chipBg,
+                    border = outline,
+                    description = "Previous chapter",
+                    size = 40.dp,
+                    enabled = canPrevChapter,
+                    alpha = if (canPrevChapter) 1f else 0.42f,
+                    onClick = { skipChapter(-1) },
+                ) {
+                    PhIcon(R.drawable.ph_rewind_fill, 16.dp, ink)
+                }
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 40.dp)
+                        .clip(CircleShape)
+                        .background(chipBg.copy(alpha = 0.85f))
+                        .border(1.dp, outline.copy(alpha = 0.5f), CircleShape)
+                        .clickable(enabled = interactive) { onSheet(PlayerSheet.CHAPTERS) }
+                        .padding(horizontal = 14.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        text = "${pos.index + 1}/$chapterCount · $chapterTitle",
+                        color = accent,
+                        fontFamily = SnProFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    PhIcon(R.drawable.ph_caret_down, 13.dp, accent)
+                }
+                PlayerCircleAction(
+                    bg = chipBg,
+                    border = outline,
+                    description = "Next chapter",
+                    size = 40.dp,
+                    enabled = canNextChapter,
+                    alpha = if (canNextChapter) 1f else 0.42f,
+                    onClick = { skipChapter(+1) },
+                ) {
+                    PhIcon(R.drawable.ph_fast_forward_fill, 16.dp, ink)
+                }
+            }
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
 
-        // 4. Poweramp Waveform Bar Seekbar + Time Row
-        PowerampWaveformSeekBar(
-            seedKey = "${book.mediaId}:${pos.index}",
+        // 4. Precision Audiobook Scrubber with Floating Seek Preview Pill & Fine Scrubbing
+        val chapterDurMs = pos.durationMs
+        val shownMs = if (seeking >= 0f) chapterDurMs?.let { (it * seeking).toLong() } ?: pos.positionMs else pos.positionMs
+        Box(
+            modifier = Modifier.fillMaxWidth().height(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (seeking >= 0f && chapterDurMs != null && chapterDurMs > 0L) {
+                val deltaMs = shownMs - pos.positionMs
+                val sign = if (deltaMs >= 0) "+" else "-"
+                val deltaStr = "$sign${formatClock(kotlin.math.abs(deltaMs))}"
+                val prefix = if (fineScrub) "Fine · " else ""
+                Box(
+                    Modifier
+                        .clip(CircleShape)
+                        .background(accent)
+                        .padding(horizontal = 10.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = "$prefix${formatClock(shownMs)} ($deltaStr)",
+                        color = onAccent,
+                        fontFamily = SnProFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
+        AudiobookSeekBar(
             fraction = fraction,
             markers = markerFractions,
             enabled = interactive,
+            dragging = seeking >= 0f,
             activeColor = accent,
-            inactiveColor = muted.copy(alpha = 0.28f),
+            inactiveColor = muted.copy(alpha = 0.25f),
             markerColor = favColor,
-            onSeek = { seeking = it },
+            onSeek = { target, isFine ->
+                seeking = target
+                fineScrub = isFine
+            },
             onSeekFinished = {
                 val chapter = pos.chapter
                 val duration = pos.durationMs
@@ -1036,15 +1144,14 @@ private fun FullPlayerContent(
                     state.seekToGlobal(chapter.startMs + (duration * seeking).toLong())
                 }
                 seeking = -1f
+                fineScrub = false
             },
         )
-        Spacer(Modifier.height(4.dp))
         Row(
             Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val shown = if (seeking >= 0f) pos.durationMs?.let { (it * seeking).toLong() } ?: pos.positionMs else pos.positionMs
-            Text(formatClock(shown), color = muted, fontFamily = SnProFamily, fontWeight = FontWeight.Medium, fontSize = 12.sp)
+            Text(formatClock(shownMs), color = muted, fontFamily = SnProFamily, fontWeight = FontWeight.Medium, fontSize = 12.sp)
             Spacer(Modifier.weight(1f))
             if (undoFrom != null && interactive) {
                 Text(
@@ -1060,41 +1167,30 @@ private fun FullPlayerContent(
                         .padding(horizontal = 10.dp, vertical = 3.dp),
                 )
             } else {
-                val overallTotal = state.timeline?.totalMs?.takeIf { it > 0L }
-                val overallLabel = if (overallTotal != null && nowGlobal != null) {
-                    val pct = ((nowGlobal.toFloat() / overallTotal) * 100).toInt().coerceIn(0, 100)
-                    val adjLeft = speedAdjustedMs((overallTotal - nowGlobal).coerceAtLeast(0L), book.speed)
-                    "Book $pct% · ${formatClock(adjLeft)} left"
-                } else ""
-                Text(overallLabel, color = muted, fontFamily = SnProFamily, fontSize = 11.sp)
+                val centerHint = when {
+                    fineScrub -> "Fine scrub"
+                    kotlin.math.abs(book.speed - 1f) > 0.01f -> "at ${formatSpeed(book.speed)}"
+                    else -> "${(fraction * 100).toInt()}%"
+                }
+                Text(centerHint, color = muted, fontFamily = SnProFamily, fontSize = 11.sp)
             }
             Spacer(Modifier.weight(1f))
             val remainStr = pos.durationMs?.let { dur ->
-                val adjRemain = speedAdjustedMs((dur - shown).coerceAtLeast(0L), book.speed)
+                val adjRemain = speedAdjustedMs((dur - shownMs).coerceAtLeast(0L), book.speed)
                 "-${formatClock(adjRemain)}"
             }.orEmpty()
             Text(remainStr, color = muted, fontFamily = SnProFamily, fontWeight = FontWeight.Medium, fontSize = 12.sp)
         }
 
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(12.dp))
 
-        // 5. 5-Button Poweramp Transport Deck
+        // 5. Oversized One-Thumb 3-Button Transport Deck
         Row(
             Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceEvenly,
+            horizontalArrangement = Arrangement.spacedBy(28.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            PowerampCircleAction(
-                bg = chipBg,
-                border = outline,
-                description = "Previous chapter",
-                size = 48.dp,
-                enabled = interactive,
-                onClick = { skipChapter(-1) },
-            ) {
-                PhIcon(R.drawable.ph_rewind_fill, 20.dp, ink)
-            }
-            PowerampSkipButton(
+            PlayerSkipButton(
                 bg = chipBg,
                 border = outline,
                 ink = ink,
@@ -1102,21 +1198,27 @@ private fun FullPlayerContent(
                 seconds = "15",
                 description = strings.back15,
                 enabled = interactive,
-                onClick = { state.seekBack() },
+                onClick = {
+                    performHaptic(view, Haptic.Light)
+                    state.seekBack()
+                },
             )
             Box(
                 modifier = Modifier
-                    .size(72.dp)
-                    .shadow(10.dp, CircleShape)
+                    .size(78.dp)
+                    .shadow(12.dp, CircleShape)
                     .clip(CircleShape)
                     .background(accent)
-                    .clickable(enabled = interactive) { state.playPause() }
+                    .clickable(enabled = interactive) {
+                        performHaptic(view, Haptic.Light)
+                        state.playPause()
+                    }
                     .semantics { contentDescription = if (book.isPlaying) strings.pause else strings.play },
                 contentAlignment = Alignment.Center,
             ) {
-                PhIcon(if (book.isPlaying) R.drawable.ph_pause_fill else R.drawable.ph_play_fill, 32.dp, onAccent)
+                PhIcon(if (book.isPlaying) R.drawable.ph_pause_fill else R.drawable.ph_play_fill, 34.dp, onAccent)
             }
-            PowerampSkipButton(
+            PlayerSkipButton(
                 bg = chipBg,
                 border = outline,
                 ink = ink,
@@ -1124,94 +1226,122 @@ private fun FullPlayerContent(
                 seconds = "30",
                 description = strings.forward30,
                 enabled = interactive,
-                onClick = { state.seekForward() },
+                onClick = {
+                    performHaptic(view, Haptic.Light)
+                    state.seekForward()
+                },
             )
-            PowerampCircleAction(
-                bg = chipBg,
-                border = outline,
-                description = "Next chapter",
-                size = 48.dp,
-                enabled = interactive,
-                onClick = { skipChapter(+1) },
-            ) {
-                PhIcon(R.drawable.ph_fast_forward_fill, 20.dp, ink)
-            }
         }
 
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(14.dp))
 
-        // 6. Direct 2x4 Pro Control Deck (All main features right on-screen — no submenu!)
-        val deckBorder = outline.copy(alpha = 0.55f)
+        // 6. Clean 2-Tier Direct Utility Dock (1-tap + long-press shortcuts, zero submenus)
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(surface.copy(alpha = 0.94f))
-                .border(1.dp, deckBorder, RoundedCornerShape(18.dp))
-                .padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val speedActive = kotlin.math.abs(book.speed - 1f) > 0.01f
-                PowerampDeckTile(
-                    label = "Speed",
+                UtilityTile(
+                    icon = R.drawable.ph_fast_forward_fill,
                     value = formatSpeed(book.speed),
+                    description = "Speed: ${formatSpeed(book.speed)}",
                     active = speedActive,
                     activeColor = accent,
                     ink = ink,
                     muted = muted,
                     idleBg = chipBg,
+                    outline = outline,
                     enabled = interactive,
                     modifier = Modifier.weight(1f),
                     onClick = { onSheet(PlayerSheet.SPEED) },
-                )
-                PowerampDeckTile(
-                    label = "Chapters",
-                    value = "${pos.count.coerceAtLeast(1)} ch",
-                    active = false,
-                    activeColor = accent,
-                    ink = ink,
-                    muted = muted,
-                    idleBg = chipBg,
-                    enabled = interactive,
-                    modifier = Modifier.weight(1f),
-                    onClick = { onSheet(PlayerSheet.CHAPTERS) },
+                    onLongClick = {
+                        performHaptic(view, Haptic.Light)
+                        val steps = floatArrayOf(1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+                        val idx = steps.indexOfFirst { kotlin.math.abs(it - book.speed) < 0.04f }
+                        val next = steps[(idx + 1) % steps.size]
+                        state.controller?.setPlaybackSpeed(next)
+                    },
                 )
                 val timerActive = state.sleepRemainingMs >= 0
-                PowerampDeckTile(
-                    label = "Timer",
-                    value = if (timerActive) formatClock(state.sleepRemainingMs) else "Off",
+                UtilityTile(
+                    icon = R.drawable.ph_timer,
+                    value = if (timerActive) formatClock(state.sleepRemainingMs) else "Timer",
+                    description = if (timerActive) "Timer: ${formatClock(state.sleepRemainingMs)}" else "Timer: Off",
                     active = timerActive,
                     activeColor = accent,
                     ink = ink,
                     muted = muted,
                     idleBg = chipBg,
+                    outline = outline,
                     enabled = interactive,
                     modifier = Modifier.weight(1f),
                     onClick = { onSheet(PlayerSheet.TIMER) },
+                    onLongClick = {
+                        performHaptic(view, Haptic.Light)
+                        if (timerActive) {
+                            state.controller?.sendCustomCommand(
+                                AudiobookSessionCommands.cancelSleepTimer,
+                                android.os.Bundle.EMPTY,
+                            )
+                            MiniNotif.show(context, "Sleep timer off")
+                        } else {
+                            state.controller?.sendCustomCommand(
+                                AudiobookSessionCommands.setSleepTimer,
+                                android.os.Bundle().apply { putInt(AudiobookSessionCommands.MINUTES, 15) },
+                            )
+                            MiniNotif.show(context, "Sleep timer: 15m")
+                        }
+                    },
                 )
-                PowerampDeckTile(
-                    label = "Marks",
-                    value = "${markers.size}",
+                UtilityTile(
+                    icon = R.drawable.ph_list_numbers,
+                    value = if (chapterCount > 1) "${pos.index + 1}/$chapterCount" else "Chapters",
+                    description = "Chapters: $chapterCount",
+                    active = false,
+                    activeColor = accent,
+                    ink = ink,
+                    muted = muted,
+                    idleBg = chipBg,
+                    outline = outline,
+                    enabled = interactive,
+                    modifier = Modifier.weight(1f),
+                    onClick = { onSheet(PlayerSheet.CHAPTERS) },
+                )
+                UtilityTile(
+                    icon = R.drawable.ph_bookmark_simple_fill,
+                    value = if (markers.isEmpty()) "Marks" else "${markers.size}",
+                    description = "Marks: ${markers.size}",
                     active = markers.isNotEmpty(),
                     activeColor = accent,
                     ink = ink,
                     muted = muted,
                     idleBg = chipBg,
+                    outline = outline,
                     enabled = interactive,
                     modifier = Modifier.weight(1f),
                     onClick = { onSheet(PlayerSheet.MARKERS) },
+                    onLongClick = ::quickBookmark,
                 )
             }
+            val silenceLevel = SilenceLevel.fromOrdinal(state.skipSilenceLevel)
+            val silenceLabel = when (silenceLevel) {
+                SilenceLevel.OFF -> "Silence"
+                SilenceLevel.LIGHT -> "Light"
+                SilenceLevel.NORMAL -> "Normal"
+                SilenceLevel.AGGRESSIVE -> "Strong"
+            }
+            val currentEq = VoiceEqPreset.fromOrdinal(state.eqPreset)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                PowerampDeckTile(
+                AudioTogglePill(
+                    icon = R.drawable.ph_speaker_high,
                     label = "Boost",
-                    value = if (state.voiceBoost) "ON" else "OFF",
+                    description = if (state.voiceBoost) "Boost: ON" else "Boost: OFF",
                     active = state.voiceBoost,
                     activeColor = boostColor,
-                    ink = ink,
                     muted = muted,
                     idleBg = chipBg,
+                    outline = outline,
                     enabled = interactive,
                     modifier = Modifier.weight(1f),
                     onClick = {
@@ -1224,21 +1354,15 @@ private fun FullPlayerContent(
                         )
                     },
                 )
-                val silenceLevel = SilenceLevel.fromOrdinal(state.skipSilenceLevel)
-                val silenceLabel = when (silenceLevel) {
-                    SilenceLevel.OFF -> "Off"
-                    SilenceLevel.LIGHT -> "Light"
-                    SilenceLevel.NORMAL -> "Normal"
-                    SilenceLevel.AGGRESSIVE -> "Strong"
-                }
-                PowerampDeckTile(
-                    label = "Silence",
-                    value = silenceLabel,
+                AudioTogglePill(
+                    icon = R.drawable.ph_waveform,
+                    label = silenceLabel,
+                    description = "Silence: $silenceLabel",
                     active = silenceLevel != SilenceLevel.OFF,
                     activeColor = silenceColor,
-                    ink = ink,
                     muted = muted,
                     idleBg = chipBg,
+                    outline = outline,
                     enabled = interactive,
                     modifier = Modifier.weight(1f),
                     onClick = {
@@ -1251,14 +1375,36 @@ private fun FullPlayerContent(
                         )
                     },
                 )
-                PowerampDeckTile(
-                    label = "Smart Rew",
-                    value = if (smartRewind) "ON" else "OFF",
-                    active = smartRewind,
+                AudioTogglePill(
+                    icon = R.drawable.ph_sparkle_fill,
+                    label = if (currentEq == VoiceEqPreset.OFF) "EQ" else currentEq.shortLabel,
+                    description = "Equalizer ${currentEq.label}",
+                    active = currentEq != VoiceEqPreset.OFF,
                     activeColor = accent,
-                    ink = ink,
                     muted = muted,
                     idleBg = chipBg,
+                    outline = outline,
+                    enabled = interactive,
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        val nextOrdinal = (state.eqPreset + 1) % VoiceEqPreset.entries.size
+                        state.eqPreset = nextOrdinal
+                        performHaptic(view, Haptic.Light)
+                        state.controller?.sendCustomCommand(
+                            AudiobookSessionCommands.setEqPreset,
+                            android.os.Bundle().apply { putInt(AudiobookSessionCommands.EQ_PRESET, nextOrdinal) },
+                        )
+                    },
+                )
+                AudioTogglePill(
+                    icon = R.drawable.ph_arrow_counter_clockwise,
+                    label = "Auto-Rew",
+                    description = if (smartRewind) "Auto-Rew: ON" else "Auto-Rew: OFF",
+                    active = smartRewind,
+                    activeColor = accent,
+                    muted = muted,
+                    idleBg = chipBg,
+                    outline = outline,
                     enabled = interactive,
                     modifier = Modifier.weight(1f),
                     onClick = {
@@ -1267,91 +1413,26 @@ private fun FullPlayerContent(
                         prefs.edit().putBoolean("smart_rewind", smartRewind).apply()
                     },
                 )
-                PowerampDeckTile(
-                    label = "Voice",
-                    value = book.narrator.ifBlank { "Sources" },
-                    active = false,
-                    activeColor = accent,
-                    ink = ink,
-                    muted = muted,
-                    idleBg = chipBg,
-                    enabled = interactive,
-                    modifier = Modifier.weight(1f),
-                    onClick = { onSheet(PlayerSheet.NARRATION) },
-                )
-            }
-            val currentEq = VoiceEqPreset.fromOrdinal(state.eqPreset)
-            Row(
-                Modifier.fillMaxWidth().padding(top = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Text(
-                    text = "EQ",
-                    color = muted,
-                    fontFamily = SnProFamily,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 11.sp,
-                    modifier = Modifier.padding(horizontal = 4.dp),
-                )
-                for (preset in VoiceEqPreset.entries) {
-                    val selected = preset == currentEq
-                    val pillColor = if (selected && preset != VoiceEqPreset.OFF) accent else chipBg
-                    val labelColor = when {
-                        selected && preset != VoiceEqPreset.OFF -> onAccent
-                        selected -> ink
-                        else -> muted
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minHeight = 32.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (selected) pillColor else chipBg.copy(alpha = 0.55f))
-                            .border(
-                                width = 1.dp,
-                                color = if (selected && preset == VoiceEqPreset.OFF) outline.copy(alpha = 0.7f) else Color.Transparent,
-                                shape = RoundedCornerShape(10.dp),
-                            )
-                            .clickable(enabled = interactive) {
-                                state.eqPreset = preset.ordinal
-                                performHaptic(view, Haptic.Light)
-                                state.controller?.sendCustomCommand(
-                                    AudiobookSessionCommands.setEqPreset,
-                                    android.os.Bundle().apply { putInt(AudiobookSessionCommands.EQ_PRESET, preset.ordinal) },
-                                )
-                            }
-                            .semantics { contentDescription = "Equalizer ${preset.label}" },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            text = preset.shortLabel,
-                            color = labelColor,
-                            fontFamily = SnProFamily,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                        )
-                    }
-                }
             }
         }
     }
 }
 
 @Composable
-private fun PowerampCircleAction(
+private fun PlayerCircleAction(
     bg: Color,
     border: Color,
     description: String,
     size: Dp,
     enabled: Boolean,
+    alpha: Float = 1f,
     onClick: () -> Unit,
     content: @Composable () -> Unit,
 ) {
     Box(
         modifier = Modifier
             .size(size)
+            .graphicsLayer { this.alpha = alpha }
             .clip(CircleShape)
             .background(bg.copy(alpha = 0.88f))
             .border(1.dp, border.copy(alpha = 0.55f), CircleShape)
@@ -1364,7 +1445,7 @@ private fun PowerampCircleAction(
 }
 
 @Composable
-private fun PowerampSkipButton(
+private fun PlayerSkipButton(
     bg: Color,
     border: Color,
     ink: Color,
@@ -1374,140 +1455,193 @@ private fun PowerampSkipButton(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
-    PowerampCircleAction(
+    PlayerCircleAction(
         bg = bg,
         border = border,
         description = description,
-        size = 54.dp,
+        size = 62.dp,
         enabled = enabled,
         onClick = onClick,
     ) {
         Box(contentAlignment = Alignment.Center) {
-            PhIcon(icon, 28.dp, ink)
-            Text(seconds, color = ink, fontFamily = SnProFamily, fontWeight = FontWeight.Bold, fontSize = 9.sp)
+            PhIcon(icon, 32.dp, ink)
+            Text(seconds, color = ink, fontFamily = SnProFamily, fontWeight = FontWeight.Bold, fontSize = 10.sp)
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PowerampDeckTile(
-    label: String,
+private fun UtilityTile(
+    icon: Int,
     value: String,
+    description: String,
     active: Boolean,
     activeColor: Color,
     ink: Color,
     muted: Color,
     idleBg: Color,
+    outline: Color,
     enabled: Boolean,
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
 ) {
-    val bg = if (active) activeColor.copy(alpha = 0.18f) else idleBg.copy(alpha = 0.65f)
-    val border = if (active) activeColor.copy(alpha = 0.7f) else Color.Transparent
+    val bg = if (active) activeColor.copy(alpha = 0.16f) else idleBg.copy(alpha = 0.72f)
+    val border = if (active) activeColor.copy(alpha = 0.65f) else outline.copy(alpha = 0.35f)
+    val fg = if (active) activeColor else ink
     Column(
         modifier = modifier
             .defaultMinSize(minHeight = 48.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(14.dp))
             .background(bg)
-            .border(1.dp, border, RoundedCornerShape(12.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 6.dp)
-            .semantics { contentDescription = "$label: $value" },
+            .border(1.dp, border, RoundedCornerShape(14.dp))
+            .combinedClickable(
+                enabled = enabled,
+                onClick = onClick,
+                onLongClick = onLongClick,
+            )
+            .padding(horizontal = 6.dp, vertical = 7.dp)
+            .semantics { contentDescription = description },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Text(
-            text = label,
-            color = muted,
-            fontFamily = SnProFamily,
-            fontWeight = FontWeight.Medium,
-            fontSize = 10.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.height(1.dp))
+        PhIcon(icon, 16.dp, if (active) activeColor else muted)
+        Spacer(Modifier.height(3.dp))
         Text(
             text = value,
-            color = if (active) activeColor else ink,
+            color = fg,
             fontFamily = SnProFamily,
-            fontWeight = FontWeight.Bold,
-            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 11.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
     }
 }
 
-/** Poweramp-style waveform bar seekbar supporting tap, horizontal scrub, and bookmark dots. */
 @Composable
-private fun PowerampWaveformSeekBar(
-    seedKey: String,
+private fun AudioTogglePill(
+    icon: Int,
+    label: String,
+    description: String,
+    active: Boolean,
+    activeColor: Color,
+    muted: Color,
+    idleBg: Color,
+    outline: Color,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    val bg = if (active) activeColor.copy(alpha = 0.16f) else idleBg.copy(alpha = 0.55f)
+    val border = if (active) activeColor.copy(alpha = 0.65f) else outline.copy(alpha = 0.32f)
+    val fg = if (active) activeColor else muted
+    Row(
+        modifier = modifier
+            .defaultMinSize(minHeight = 36.dp)
+            .clip(CircleShape)
+            .background(bg)
+            .border(1.dp, border, CircleShape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .semantics { contentDescription = description },
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        PhIcon(icon, 13.dp, fg)
+        Spacer(Modifier.width(4.dp))
+        Text(
+            text = label,
+            color = fg,
+            fontFamily = SnProFamily,
+            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+            fontSize = 11.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+/** Precision sleek audiobook scrubber with vertical fine-scrub support and bookmark markers. */
+@Composable
+private fun AudiobookSeekBar(
     fraction: Float,
     enabled: Boolean,
+    dragging: Boolean,
     activeColor: Color,
     inactiveColor: Color,
     markerColor: Color,
-    onSeek: (Float) -> Unit,
+    onSeek: (fraction: Float, isFine: Boolean) -> Unit,
     onSeekFinished: () -> Unit,
     markers: List<Float> = emptyList(),
 ) {
-    val bars = remember(seedKey) {
-        val seed = seedKey.hashCode()
-        FloatArray(48) { idx ->
-            val h = ((seed * 31 + idx * 17) xor (idx * 2654435761L.toInt())) and 0x7FFFFFFF
-            0.28f + 0.72f * ((h % 100) / 100f)
-        }
-    }
+    val fineThresholdPx = with(LocalDensity.current) { 48.dp.toPx() }
+    val clamped = fraction.coerceIn(0f, 1f)
     Box(
         Modifier
             .fillMaxWidth()
-            .height(34.dp)
+            .height(36.dp)
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
+                var currentFraction = clamped
                 detectDragGestures(
-                    onDragStart = { onSeek((it.x / size.width).coerceIn(0f, 1f)) },
+                    onDragStart = { start ->
+                        currentFraction = (start.x / size.width).coerceIn(0f, 1f)
+                        val isFine = kotlin.math.abs(start.y - size.height / 2f) >= fineThresholdPx
+                        onSeek(currentFraction, isFine)
+                    },
                     onDragEnd = onSeekFinished,
                     onDragCancel = onSeekFinished,
-                    onDrag = { change, _ -> change.consume(); onSeek((change.position.x / size.width).coerceIn(0f, 1f)) },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        val isFine = kotlin.math.abs(change.position.y - size.height / 2f) >= fineThresholdPx
+                        val scale = if (isFine) 0.25f else 1f
+                        currentFraction = (currentFraction + (dragAmount.x / size.width) * scale).coerceIn(0f, 1f)
+                        onSeek(currentFraction, isFine)
+                    },
                 )
             }
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
-                detectTapGestures { onSeek((it.x / size.width).coerceIn(0f, 1f)); onSeekFinished() }
+                detectTapGestures { offset ->
+                    onSeek((offset.x / size.width).coerceIn(0f, 1f), false)
+                    onSeekFinished()
+                }
             }
             .drawBehind {
-                val count = bars.size
-                val slotW = size.width / count
-                val barW = (slotW * 0.56f).coerceIn(2.dp.toPx(), 4.dp.toPx())
-                val clamped = fraction.coerceIn(0f, 1f)
-                val activeX = size.width * clamped
+                val trackH = 6.dp.toPx()
                 val centerY = size.height / 2f
-                val maxBarH = size.height * 0.85f
-                val r = CornerRadius(barW / 2f)
+                val corner = CornerRadius(trackH / 2f)
+                val activeW = (size.width * clamped).coerceIn(0f, size.width)
 
-                for (i in 0 until count) {
-                    val xCenter = i * slotW + slotW / 2f
-                    val h = maxBarH * bars[i]
-                    val barColor = if (xCenter <= activeX) activeColor else inactiveColor
+                drawRoundRect(
+                    color = inactiveColor,
+                    topLeft = Offset(0f, centerY - trackH / 2f),
+                    size = Size(size.width, trackH),
+                    cornerRadius = corner,
+                )
+                if (activeW > 0f) {
                     drawRoundRect(
-                        color = barColor,
-                        topLeft = Offset(xCenter - barW / 2f, centerY - h / 2f),
-                        size = Size(barW, h),
-                        cornerRadius = r,
+                        color = activeColor,
+                        topLeft = Offset(0f, centerY - trackH / 2f),
+                        size = Size(activeW, trackH),
+                        cornerRadius = corner,
                     )
                 }
 
                 val markerR = 3.dp.toPx()
                 markers.forEach { m ->
                     val mx = (size.width * m.coerceIn(0f, 1f)).coerceIn(markerR, size.width - markerR)
-                    drawCircle(markerColor, radius = markerR, center = Offset(mx, size.height - markerR))
+                    drawCircle(markerColor, radius = markerR, center = Offset(mx, centerY))
                 }
 
-                drawCircle(
-                    color = activeColor,
-                    radius = 5.dp.toPx(),
-                    center = Offset(activeX.coerceIn(5.dp.toPx(), size.width - 5.dp.toPx()), centerY),
-                )
+                val thumbR = (if (dragging) 10.dp else 7.dp).toPx()
+                val thumbX = activeW.coerceIn(thumbR, size.width - thumbR)
+                if (dragging) {
+                    drawCircle(color = activeColor.copy(alpha = 0.28f), radius = thumbR + 6.dp.toPx(), center = Offset(thumbX, centerY))
+                }
+                drawCircle(color = activeColor, radius = thumbR, center = Offset(thumbX, centerY))
             },
     )
 }

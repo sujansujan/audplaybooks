@@ -43,6 +43,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -57,6 +58,8 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -76,6 +79,7 @@ import kotlin.math.ceil
 import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 
 // ==========================================
 // Шторки плеера. Плеер всегда тёмный (под ним обложка), поэтому и шторки тёмные независимо от темы.
@@ -256,42 +260,53 @@ internal fun ColumnScope.SleepTimerSheetContent(
     val controller = state.controller ?: return
     var minutes by remember { mutableIntStateOf(DEFAULT_SLEEP_MINUTES) }
     val remaining = state.sleepRemainingMs
+    val book = state.book
+    val chapterLeftMin = book?.let {
+        val pos = chapterPosition(it, state.timeline, state.trackPositionMs.longValue)
+        pos.durationMs?.let { d -> ceil(speedAdjustedMs((d - pos.positionMs).coerceAtLeast(0L), it.speed) / 60_000.0).toInt() }
+    }
     SheetTitle(strings.sleepTitle, if (remaining >= 0) strings.stopsIn(formatClock(remaining)) else null)
-    Spacer(Modifier.height(18.dp))
-    Text(
-        strings.duration(minutes),
-        color = MaterialTheme.colorScheme.onSurface,
-        fontFamily = SnProFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 44.sp,
-        modifier = Modifier.align(Alignment.CenterHorizontally),
-    )
-    Spacer(Modifier.height(10.dp))
-    TickRuler(count = MAX_SLEEP_MINUTES, selected = minutes - 1, majorEvery = 5, onSelected = { minutes = it + 1 })
-    Spacer(Modifier.height(16.dp))
+    Spacer(Modifier.height(14.dp))
+    // 1-tap instant sleep presets
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState(), flingBehavior = com.example.myapplication.ui.shared.theme.IosScroll.flingBehavior()),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        // До конца главы — пересчитываем остаток главы в минуты прослушивания с учётом скорости.
-        val book = state.book
-        val chapterLeftMin = book?.let {
-            val pos = chapterPosition(it, state.timeline, state.trackPositionMs.longValue)
-            pos.durationMs?.let { d -> ceil(speedAdjustedMs((d - pos.positionMs).coerceAtLeast(0L), it.speed) / 60_000.0).toInt() }
-        }
         if (chapterLeftMin != null && chapterLeftMin in 1..MAX_SLEEP_MINUTES) {
-            Pill(strings.endOfChapter, selected = false) {
+            Pill("End of chapter (~${chapterLeftMin}m)", selected = false) {
                 start(controller, chapterLeftMin)
                 onDismiss()
             }
         }
+        listOf(15, 30, 45, 60).forEach { preset ->
+            Pill("${preset}m", selected = false) {
+                start(controller, preset)
+                onDismiss()
+            }
+        }
         if (remaining >= 0) {
+            val extended = (ceil(remaining / 60_000.0).toInt() + 10).coerceIn(1, MAX_SLEEP_MINUTES)
+            Pill("+10m", selected = false) {
+                start(controller, extended)
+                onDismiss()
+            }
             Pill(strings.turnOff, selected = false) {
                 controller.sendCustomCommand(AudiobookSessionCommands.cancelSleepTimer, Bundle.EMPTY)
                 onDismiss()
             }
         }
     }
+    Spacer(Modifier.height(14.dp))
+    Text(
+        strings.duration(minutes),
+        color = MaterialTheme.colorScheme.onSurface,
+        fontFamily = SnProFamily,
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 42.sp,
+        modifier = Modifier.align(Alignment.CenterHorizontally),
+    )
+    Spacer(Modifier.height(8.dp))
+    TickRuler(count = MAX_SLEEP_MINUTES, selected = minutes - 1, majorEvery = 5, onSelected = { minutes = it + 1 })
     Spacer(Modifier.height(14.dp))
     SettingRow(
         title = "Shake to extend (+10 min)",
@@ -325,16 +340,59 @@ internal fun ColumnScope.SpeedSheetContent(state: AudiobookPlayerState, strings:
     val controller = state.controller ?: return
     val speed = state.book?.speed ?: 1f
     val isDark = isAppInDarkTheme()
+    val view = LocalView.current
+    val ink = MaterialTheme.colorScheme.onSurface
+    val chipBg = IosDesign.groupRowBackground(isDark)
+    val outline = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+    fun nudgeSpeed(delta: Float) {
+        performHaptic(view, Haptic.Tick)
+        val raw = (speed + delta).coerceIn(MIN_SPEED, MAX_SPEED)
+        val stepped = ((raw / SPEED_STEP).roundToInt() * SPEED_STEP).coerceIn(MIN_SPEED, MAX_SPEED)
+        controller.setPlaybackSpeed(stepped)
+    }
     SheetTitle(strings.speedTitle)
-    Spacer(Modifier.height(18.dp))
-    Text(
-        formatSpeed(speed),
-        color = MaterialTheme.colorScheme.primary,
-        fontFamily = SnProFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 44.sp,
-        modifier = Modifier.align(Alignment.CenterHorizontally),
-    )
+    Spacer(Modifier.height(16.dp))
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally),
+    ) {
+        Text(
+            text = "−0.1×",
+            color = ink,
+            fontFamily = SnProFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 14.sp,
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(chipBg)
+                .border(BorderStroke(1.dp, outline), CircleShape)
+                .clickable { nudgeSpeed(-0.1f) }
+                .semantics { contentDescription = "Decrease speed by 0.1" }
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+        )
+        Text(
+            formatSpeed(speed),
+            color = MaterialTheme.colorScheme.primary,
+            fontFamily = SnProFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 44.sp,
+        )
+        Text(
+            text = "+0.1×",
+            color = ink,
+            fontFamily = SnProFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 14.sp,
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(chipBg)
+                .border(BorderStroke(1.dp, outline), CircleShape)
+                .clickable { nudgeSpeed(+0.1f) }
+                .semantics { contentDescription = "Increase speed by 0.1" }
+                .padding(horizontal = 14.dp, vertical = 10.dp),
+        )
+    }
     Spacer(Modifier.height(10.dp))
     TickRuler(
         count = SPEED_STEPS,
@@ -342,9 +400,12 @@ internal fun ColumnScope.SpeedSheetContent(state: AudiobookPlayerState, strings:
         majorEvery = 10,
         onSelected = { controller.setPlaybackSpeed(MIN_SPEED + it * SPEED_STEP) },
     )
-    Spacer(Modifier.height(18.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf(0.8f, 1f, 1.25f, 1.5f, 2f).forEach { preset ->
+    Spacer(Modifier.height(16.dp))
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState(), flingBehavior = com.example.myapplication.ui.shared.theme.IosScroll.flingBehavior()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        listOf(1.0f, 1.25f, 1.5f, 1.75f, 2.0f).forEach { preset ->
             Pill(formatSpeed(preset), selected = kotlin.math.abs(speed - preset) < 0.01f) {
                 controller.setPlaybackSpeed(preset)
             }
@@ -434,6 +495,8 @@ internal fun ColumnScope.ChaptersSheetContent(
     val current = chapterPosition(book, timeline, state.trackPositionMs.longValue)
     var onlyNotListened by remember { mutableStateOf(false) }
     val chapters = timeline.chapters.withIndex().filter { !onlyNotListened || it.index >= current.index }
+    val sheetScope = rememberCoroutineScope()
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = (current.index - 2).coerceAtLeast(0))
 
     Text(
         book.title,
@@ -447,16 +510,29 @@ internal fun ColumnScope.ChaptersSheetContent(
     Spacer(Modifier.height(10.dp))
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         MetaPill(strings.chapterCount(timeline.chapters.size))
-        timeline.totalMs?.let { MetaPill(formatClock(it)) }
+        timeline.totalMs?.let { MetaPill(formatClock(speedAdjustedMs(it, book.speed))) }
         if (book.narrator.isNotBlank()) MetaPill(book.narrator)
     }
     Spacer(Modifier.height(14.dp))
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState(), flingBehavior = com.example.myapplication.ui.shared.theme.IosScroll.flingBehavior()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         Pill(strings.allChapters, selected = !onlyNotListened) { onlyNotListened = false }
         Pill(strings.notListened, selected = onlyNotListened) { onlyNotListened = true }
+        if (timeline.chapters.size > 8) {
+            Pill("Current (#${current.index + 1})", selected = false) {
+                val targetIndex = chapters.indexOfFirst { it.index == current.index }
+                if (targetIndex >= 0) {
+                    sheetScope.launch { listState.animateScrollToItem((targetIndex - 2).coerceAtLeast(0)) }
+                } else {
+                    onlyNotListened = false
+                    sheetScope.launch { listState.animateScrollToItem((current.index - 2).coerceAtLeast(0)) }
+                }
+            }
+        }
     }
     Spacer(Modifier.height(14.dp))
-    val listState = rememberLazyListState(initialFirstVisibleItemIndex = (current.index - 2).coerceAtLeast(0))
     LazyColumn(
         flingBehavior = com.example.myapplication.ui.shared.theme.IosScroll.flingBehavior(),
         state = listState,
@@ -469,7 +545,7 @@ internal fun ColumnScope.ChaptersSheetContent(
             ChapterRow(
                 title = chapter.title,
                 subtitle = listOfNotNull(
-                    chapter.durationMs?.let(::formatClock),
+                    chapter.durationMs?.let { formatClock(speedAdjustedMs(it, book.speed)) },
                     when {
                         isCurrent -> strings.nowPlaying
                         listened -> strings.listened
@@ -673,6 +749,7 @@ internal fun ColumnScope.MoreSheetContent(
     onFavorite: () -> Unit,
     markerCount: Int = 0,
     onMarkers: () -> Unit = {},
+    onNarration: (() -> Unit)? = null,
     /** «Субтитры · Текст книги»; null — пункта нет. */
     subtitlesLabel: String? = null,
     onSubtitles: () -> Unit = {},
@@ -684,6 +761,10 @@ internal fun ColumnScope.MoreSheetContent(
     val controller = state.controller ?: return
     SheetTitle(strings.moreTitle)
     Spacer(Modifier.height(14.dp))
+    if (onNarration != null) {
+        NavRow(strings.narrationTitle, R.drawable.ph_microphone, onNarration)
+        Spacer(Modifier.height(3.dp))
+    }
     if (subtitlesLabel != null) {
         NavRow(subtitlesLabel, R.drawable.ph_subtitles, onSubtitles)
         Spacer(Modifier.height(3.dp))
@@ -899,5 +980,6 @@ private fun SmartRewindRow(strings: PlayerStrings) {
 private const val DEFAULT_SLEEP_MINUTES = 25
 private const val MAX_SLEEP_MINUTES = 240
 private const val MIN_SPEED = 0.5f
+private const val MAX_SPEED = 3.0f
 private const val SPEED_STEP = 0.05f
 private const val SPEED_STEPS = 51 // 0,5× … 3,0×

@@ -33,6 +33,7 @@ data class CachedManifest(
     val tracks: List<CachedTrack>,
     val chapters: List<CachedChapter>,
     val resolvedAt: Long,
+    val schemaVersion: Int = 1,
 )
 
 /**
@@ -63,7 +64,10 @@ class ManifestDiskCache(
     suspend fun get(variant: VariantId): MediaManifest? {
         store.ensureLoaded()
         val cached = store[variant.value] ?: return null
-        if (cached.tracks.isEmpty()) return null
+        if (cached.schemaVersion < CURRENT_SCHEMA_VERSION || cached.tracks.isEmpty()) {
+            store.update { it - variant.value }
+            return null
+        }
         val firstUrl = cached.tracks.first().url
         val lastUrl = cached.tracks.last().url
         if (!verifyFileUriExists(firstUrl) || !verifyFileUriExists(lastUrl)) {
@@ -117,6 +121,7 @@ class ManifestDiskCache(
                 )
             },
             resolvedAt = manifest.resolvedAt,
+            schemaVersion = CURRENT_SCHEMA_VERSION,
         )
         store.update { it + (manifest.variant.value to entry) }
     }
@@ -126,5 +131,9 @@ class ManifestDiskCache(
         if (store[variant.value] != null) {
             store.update { it - variant.value }
         }
+    }
+
+    companion object {
+        const val CURRENT_SCHEMA_VERSION = 2
     }
 }

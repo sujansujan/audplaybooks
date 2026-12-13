@@ -962,7 +962,7 @@ private fun FullPlayerContent(
                 .padding(vertical = 10.dp),
             contentAlignment = Alignment.Center,
         ) {
-            val artSide = minOf(maxWidth - 20.dp, maxHeight).coerceAtMost(280.dp).coerceAtLeast(140.dp)
+            val artSide = minOf(maxWidth - 20.dp, maxHeight).coerceAtMost(264.dp).coerceAtLeast(140.dp)
             var dragX by remember { mutableFloatStateOf(0f) }
             Box(
                 modifier = Modifier
@@ -1167,8 +1167,13 @@ private fun FullPlayerContent(
                         .padding(horizontal = 10.dp, vertical = 3.dp),
                 )
             } else {
+                val singleBookHint = if (chapterCount <= 1 && overallTotal != null && nowGlobal != null) {
+                    val bPct = ((nowGlobal.toFloat() / overallTotal) * 100f).toInt().coerceIn(0, 100)
+                    "Book $bPct% · ${formatClock(overallTotal)}"
+                } else null
                 val centerHint = when {
                     fineScrub -> "Fine scrub"
+                    singleBookHint != null -> singleBookHint
                     kotlin.math.abs(book.speed - 1f) > 0.01f -> "at ${formatSpeed(book.speed)}"
                     else -> "${(fraction * 100).toInt()}%"
                 }
@@ -1180,6 +1185,65 @@ private fun FullPlayerContent(
                 "-${formatClock(adjRemain)}"
             }.orEmpty()
             Text(remainStr, color = muted, fontFamily = SnProFamily, fontWeight = FontWeight.Medium, fontSize = 12.sp)
+        }
+
+        if (overallTotal != null && nowGlobal != null && chapterCount > 1) {
+            val bookFraction = (nowGlobal.toFloat() / overallTotal).coerceIn(0f, 1f)
+            val bookPct = (bookFraction * 100f).toInt().coerceIn(0, 100)
+            val bookRemainAdj = speedAdjustedMs((overallTotal - nowGlobal).coerceAtLeast(0L), book.speed)
+            Spacer(Modifier.height(8.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(enabled = interactive) { onSheet(PlayerSheet.CHAPTERS) }
+                    .padding(vertical = 2.dp),
+            ) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(muted.copy(alpha = 0.2f)),
+                ) {
+                    Box(
+                        Modifier
+                            .fillMaxWidth(bookFraction)
+                            .fillMaxHeight()
+                            .clip(CircleShape)
+                            .background(accent.copy(alpha = 0.85f)),
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Row(
+                    Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Book · ${formatClock(nowGlobal)}",
+                        color = muted,
+                        fontFamily = SnProFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 11.sp,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = "$bookPct% of ${formatClock(overallTotal)}",
+                        color = ink.copy(alpha = 0.82f),
+                        fontFamily = SnProFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 11.sp,
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        text = "-${formatClock(bookRemainAdj)}",
+                        color = muted,
+                        fontFamily = SnProFamily,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 11.sp,
+                    )
+                }
+            }
         }
 
         Spacer(Modifier.height(12.dp))

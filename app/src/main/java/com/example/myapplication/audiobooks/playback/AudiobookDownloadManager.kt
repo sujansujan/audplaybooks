@@ -19,12 +19,12 @@ import com.example.myapplication.data.local.JsonMapFileStore
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -118,7 +119,7 @@ class AudiobookDownloadManager(
     private val activeHttpTracks = ConcurrentHashMap<String, ProgressiveTrackHandle>()
     private val pinnedVariants = ConcurrentHashMap.newKeySet<String>()
     private val playbackCursor = ConcurrentHashMap<String, PlaybackCursor>()
-    private val windowWake = ConcurrentHashMap<String, AtomicBoolean>()
+    private val windowWake = ConcurrentHashMap<String, Channel<Unit>>()
 
     private val httpStore = JsonMapFileStore(
         File(context.filesDir, "audiobooks/downloaded_http.json"),
@@ -280,7 +281,7 @@ class AudiobookDownloadManager(
             positionMs = positionMs.coerceAtLeast(0L),
             durationMs = durationMs.coerceAtLeast(0L),
         )
-        windowWake[key]?.set(true)
+        windowWake[key]?.trySend(Unit)
     }
 
     fun refreshState(variantId: VariantId) {
@@ -344,7 +345,7 @@ class AudiobookDownloadManager(
         if (pinFullBook) {
             pinnedVariants.add(key)
         }
-        windowWake.computeIfAbsent(key) { AtomicBoolean(false) }.set(true)
+        windowWake.computeIfAbsent(key) { Channel(Channel.CONFLATED) }.trySend(Unit)
 
         if (_downloads.value[key]?.status == DownloadStatus.COMPLETED) {
             return
@@ -593,9 +594,13 @@ class AudiobookDownloadManager(
             if (snap.isFinished) {
                 resolver.invalidate(VariantId(key))
                 ensureCoverForCompleted(VariantId(key))
+                torrents.stopIfIdle()
                 break
             }
-            if (snap.isPaused) break
+            if (snap.isPaused) {
+                torrents.stopIfIdle()
+                break
+            }
             delay(POLL_MS)
         }
     }
@@ -678,7 +683,7 @@ class AudiobookDownloadManager(
                 partFile = partFile,
                 finalFile = outFile,
                 initialTotalBytes = track.sizeBytes ?: C.LENGTH_UNSET.toLong(),
-                onReaderNeedsMore = { windowWake.computeIfAbsent(key) { AtomicBoolean(false) }.set(true) },
+                onReaderNeedsMore = { windowWake.computeIfAbsent(key) { Channel(Channel.CONFLATED) }.trySend(Unit) },
             )
             activeHttpTracks[handleKey] = trackHandle
 
@@ -710,13 +715,9 @@ class AudiobookDownloadManager(
                                 isCellularWindowLimited = true,
                             ),
                         )
+                        val wake = windowWake.computeIfAbsent(key) { Channel(Channel.CONFLATED) }
                         while (scope.isActive && shouldThrottleCellular(key, index, existingPartLen, savedTracks, manifest)) {
-                            if (windowWake[key]?.getAndSet(false) == true &&
-                                !shouldThrottleCellular(key, index, existingPartLen, savedTracks, manifest)
-                            ) {
-                                break
-                            }
-                            delay(CELLULAR_POLL_MS)
+                            withTimeoutOrNull(CELLULAR_FALLBACK_POLL_MS) { wake.receive() }
                         }
                         continue
                     }
@@ -971,8 +972,8 @@ class AudiobookDownloadManager(
     private companion object {
         val HASH_REGEX = Regex("""^[0-9a-fA-F]{40}$""")
         val AUDIO_EXTENSIONS = setOf("mp3", "m4b", "m4a", "aac", "ogg", "opus", "flac", "wav")
-        const val POLL_MS = 1_000L
-        const val CELLULAR_POLL_MS = 1_000L
+        const val POLL_MS = 2_000L
+        const val CELLULAR_FALLBACK_POLL_MS = 15_000L
         const val HTTP_BUFFER_BYTES = 64 * 1024
         const val STREAM_READY_BYTES = 256L * 1024
         const val CELLULAR_WINDOW_BYTES = 100L * 1024 * 1024

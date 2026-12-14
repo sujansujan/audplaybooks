@@ -16,6 +16,7 @@ import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -122,6 +123,8 @@ class AudiobookPlaybackService : MediaLibraryService() {
     private var shakeToExtendEnabled = true
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var equalizer: Equalizer? = null
+    @Volatile private var offloadedPlayback = false
+    @Volatile private var sleepingForOffload = false
     private var activeNarrationSpeedKey: String? = null
     private var applyingSavedSpeed = false
     private val handler = Handler(Looper.getMainLooper())
@@ -137,14 +140,16 @@ class AudiobookPlaybackService : MediaLibraryService() {
     private val updateChapter = object : Runnable {
         override fun run() {
             refreshChapterMetadata()
-            // На паузе глава не меняется: тик нужен только во время воспроизведения.
-            if (player.isPlaying) handler.postDelayed(this, CHAPTER_UPDATE_INTERVAL_MS)
+            if (::player.isInitialized && player.isPlaying) {
+                nextChapterDelayMs()?.let { handler.postDelayed(this, it) }
+            }
         }
     }
     private val refreshPrefetch = object : Runnable {
         override fun run() {
+            if (!::player.isInitialized || !player.isPlaying) return
             triggerBackgroundCaching()
-            if (::player.isInitialized && player.currentMediaItem != null) {
+            if (needsPrefetchTicks()) {
                 handler.postDelayed(this, PREFETCH_TICK_MS)
             }
         }
@@ -155,9 +160,10 @@ class AudiobookPlaybackService : MediaLibraryService() {
     private val stallTick = object : Runnable {
         override fun run() {
             stallTickScheduled = false
-            if (!::player.isInitialized) return
+            if (!::player.isInitialized || sleepingForOffload) return
             val wantsPlay = player.playWhenReady &&
                 player.playbackSuppressionReason == Player.PLAYBACK_SUPPRESSION_REASON_NONE
+            val local = isPlayingLocalFile()
             val stalled = stallDetector.onTick(
                 nowMs = SystemClock.elapsedRealtime(),
                 mediaId = player.currentMediaItem?.mediaId,
@@ -166,11 +172,10 @@ class AudiobookPlaybackService : MediaLibraryService() {
                 ready = player.playbackState == Player.STATE_READY,
                 positionMs = player.currentPosition,
             )
-            // Без сети переоткрывать нечего: вернётся связь — плеер доберёт сам.
-            if (stalled && NetworkState.isOnline(this@AudiobookPlaybackService)) {
+            // Skip network reopen for offline files unless genuinely stalled without readiness.
+            if (stalled && (!local || player.playbackState != Player.STATE_READY) && NetworkState.isOnline(this@AudiobookPlaybackService)) {
                 restartStalledSource()
-            } else {
-                // Позиция идёт, а выход давно не принимает звук: микшер выбросил трек, плеер не в курсе.
+            } else if (!offloadedPlayback) {
                 val silentMs = feedWatchdog.silentForMs(
                     nowMs = SystemClock.elapsedRealtime(),
                     wantsPlay = wantsPlay,
@@ -197,6 +202,7 @@ class AudiobookPlaybackService : MediaLibraryService() {
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             sleepTimer.onPlaybackChanged()
             handler.removeCallbacks(updateChapter)
+            handler.removeCallbacks(refreshPrefetch)
             if (isPlaying) {
                 startOrSwitchListenSession()
                 handler.post(updateChapter)
@@ -214,6 +220,11 @@ class AudiobookPlaybackService : MediaLibraryService() {
                 activeNarrationSpeedKey?.let { prefs.putFloat("$KEY_SPEED_PREFIX$it", speed) }
                 prefs.apply()
             }
+            updateAudioOffloadPreferences()
+            if (::player.isInitialized && player.isPlaying) {
+                handler.removeCallbacks(updateChapter)
+                nextChapterDelayMs()?.let { handler.postDelayed(updateChapter, it) }
+            }
             publishMediaButtons()
         }
 
@@ -229,11 +240,15 @@ class AudiobookPlaybackService : MediaLibraryService() {
                 events.contains(Player.EVENT_PLAY_WHEN_READY_CHANGED)
             if (player.currentMediaItem != null && (immediateSave || nowElapsed - lastEventSaveMs >= EVENT_SAVE_THROTTLE_MS)) {
                 lastEventSaveMs = nowElapsed
-                saveAll()
+                saveAll(forceResumption = immediateSave)
             }
             if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) ||
                 events.contains(Player.EVENT_POSITION_DISCONTINUITY)) {
                 refreshChapterMetadata()
+                handler.removeCallbacks(updateChapter)
+                if (player.isPlaying) {
+                    nextChapterDelayMs()?.let { handler.postDelayed(updateChapter, it) }
+                }
                 schedulePrefetchRefresh()
             }
             if (events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION)) {
@@ -308,6 +323,24 @@ class AudiobookPlaybackService : MediaLibraryService() {
         shakeToExtendEnabled = playerPrefs.getBoolean(AudiobookSessionCommands.SHAKE_TO_EXTEND, true)
         skipBackSec = playerPrefs.getInt(AudiobookSessionCommands.SKIP_BACK_SEC, DEFAULT_SKIP_BACK_SEC).coerceIn(5, 60)
         skipForwardSec = playerPrefs.getInt(AudiobookSessionCommands.SKIP_FORWARD_SEC, DEFAULT_SKIP_FORWARD_SEC).coerceIn(5, 60)
+        player.addAudioOffloadListener(object : ExoPlayer.AudioOffloadListener {
+            override fun onOffloadedPlayback(offloaded: Boolean) {
+                offloadedPlayback = offloaded
+                feedWatchdog.offloadActive = offloaded
+                if (offloaded) feedWatchdog.onIdle()
+            }
+
+            override fun onSleepingForOffloadChanged(sleeping: Boolean) {
+                sleepingForOffload = sleeping
+                if (sleeping) {
+                    handler.removeCallbacks(stallTick)
+                    stallTickScheduled = false
+                } else if (::player.isInitialized && player.playWhenReady) {
+                    scheduleStallTick()
+                }
+            }
+        })
+        updateAudioOffloadPreferences()
         attachAudioEffects(player.audioSessionId)
         sleepTimer = SleepTimerController(
             player = player,
@@ -483,11 +516,43 @@ class AudiobookPlaybackService : MediaLibraryService() {
         if (!player.playWhenReady) stopSelf()
     }
 
-    /** Тик сторожа живёт, пока пользователь хочет слушать; на паузе не будит процесс. */
+    /** Schedules stall monitoring only while playback is wanted and not sleeping for hardware offload. */
     private fun scheduleStallTick() {
-        if (stallTickScheduled || !player.playWhenReady) return
+        if (stallTickScheduled || !player.playWhenReady || sleepingForOffload) return
         stallTickScheduled = true
-        handler.postDelayed(stallTick, STALL_TICK_MS)
+        val intervalMs = if (isPlayingLocalFile() || offloadedPlayback) STALL_TICK_LOCAL_MS else STALL_TICK_REMOTE_MS
+        handler.postDelayed(stallTick, intervalMs)
+    }
+
+    private fun isPlayingLocalFile(): Boolean {
+        if (!::player.isInitialized) return false
+        val uri = player.currentMediaItem?.localConfiguration?.uri ?: return false
+        if (uri.scheme in setOf("file", "content")) return true
+        val ref = TrackUriCodec.decode(uri.toString()) ?: return false
+        val v = ref.variant.value
+        if (v.startsWith("local:") || v.startsWith("shared-dir:")) return true
+        return downloadManager.localTrackFile(ref.variant, ref.trackIndex) != null
+    }
+
+    private fun needsPrefetchTicks(): Boolean {
+        if (!::player.isInitialized || !player.isPlaying) return false
+        if (!isPlayingLocalFile()) return true
+        return downloadManager.downloads.value.values.any {
+            it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.CONNECTING
+        }
+    }
+
+    private fun nextChapterDelayMs(): Long? {
+        if (!::player.isInitialized) return null
+        val item = player.currentMediaItem ?: return null
+        val ref = item.localConfiguration?.uri?.toString()?.let(TrackUriCodec::decode) ?: return null
+        val timeline = chapterTimeline?.takeIf { chapterVariant == ref.variant } ?: return CHAPTER_PENDING_RETRY_MS
+        val globalMs = timeline.toGlobal(ref.trackIndex, player.currentPosition.coerceAtLeast(0L))
+            ?: return CHAPTER_PENDING_RETRY_MS
+        val speed = player.playbackParameters.speed.coerceAtLeast(0.5f)
+        val rawDelay = timeline.msUntilNextChapter(globalMs, speed) ?: return null
+        val maxInterval = if (silence.level != SilenceLevel.OFF) 30_000L else 120_000L
+        return rawDelay.coerceIn(1_000L, maxInterval)
     }
 
     /**
@@ -514,7 +579,7 @@ class AudiobookPlaybackService : MediaLibraryService() {
 
     private fun schedulePrefetchRefresh() {
         handler.removeCallbacks(refreshPrefetch)
-        if (::player.isInitialized && player.currentMediaItem != null) {
+        if (needsPrefetchTicks()) {
             handler.post(refreshPrefetch)
         }
     }
@@ -565,7 +630,7 @@ class AudiobookPlaybackService : MediaLibraryService() {
         sleepTimer.cancel()
         failoverJob?.cancel()
         recoveryScope.cancel()
-        saveAll()
+        saveAll(forceResumption = true)
         flushListenSession(stopSession = true)
         listenScope.cancel()
         runCatching { loudnessEnhancer?.release() }
@@ -610,6 +675,26 @@ class AudiobookPlaybackService : MediaLibraryService() {
         silence.level = level
         player.skipSilenceEnabled = false
         if (level != SilenceLevel.OFF) player.skipSilenceEnabled = true
+        updateAudioOffloadPreferences()
+    }
+
+    private fun updateAudioOffloadPreferences() {
+        if (!::player.isInitialized) return
+        val canOffload = !voiceBoostEnabled && eqPreset == VoiceEqPreset.OFF && silence.level == SilenceLevel.OFF
+        val needsSpeedChange = kotlin.math.abs(player.playbackParameters.speed - 1f) > 0.01f
+        val mode = if (canOffload) {
+            TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
+        } else {
+            TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
+        }
+        val prefs = TrackSelectionParameters.AudioOffloadPreferences.Builder()
+            .setAudioOffloadMode(mode)
+            .setIsSpeedChangeSupportRequired(needsSpeedChange)
+            .build()
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .setAudioOffloadPreferences(prefs)
+            .build()
     }
 
     private fun publishSessionState() {
@@ -622,19 +707,21 @@ class AudiobookPlaybackService : MediaLibraryService() {
     }
 
     private fun attachLoudnessEnhancer(audioSessionId: Int) {
-        if (audioSessionId == androidx.media3.common.C.AUDIO_SESSION_ID_UNSET) return
         runCatching { loudnessEnhancer?.release() }
+        loudnessEnhancer = null
+        if (!voiceBoostEnabled || audioSessionId == androidx.media3.common.C.AUDIO_SESSION_ID_UNSET) return
         loudnessEnhancer = runCatching {
             LoudnessEnhancer(audioSessionId).apply {
                 setTargetGain(VOICE_BOOST_GAIN_MB)
-                enabled = voiceBoostEnabled
+                enabled = true
             }
         }.getOrNull()
     }
 
     private fun attachEqualizer(audioSessionId: Int) {
-        if (audioSessionId == androidx.media3.common.C.AUDIO_SESSION_ID_UNSET) return
         runCatching { equalizer?.release() }
+        equalizer = null
+        if (eqPreset == VoiceEqPreset.OFF || audioSessionId == androidx.media3.common.C.AUDIO_SESSION_ID_UNSET) return
         equalizer = runCatching {
             Equalizer(0, audioSessionId).also { applyEqualizerPreset(it, eqPreset) }
         }.getOrNull()
@@ -657,12 +744,18 @@ class AudiobookPlaybackService : MediaLibraryService() {
 
     private fun setEqPreset(preset: VoiceEqPreset) {
         eqPreset = preset
-        val eq = equalizer
-        if (eq == null) {
-            attachEqualizer(player.audioSessionId)
+        if (preset == VoiceEqPreset.OFF) {
+            runCatching { equalizer?.release() }
+            equalizer = null
         } else {
-            runCatching { applyEqualizerPreset(eq, preset) }
+            val eq = equalizer
+            if (eq == null) {
+                attachEqualizer(player.audioSessionId)
+            } else {
+                runCatching { applyEqualizerPreset(eq, preset) }
+            }
         }
+        updateAudioOffloadPreferences()
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
             .putInt(AudiobookSessionCommands.EQ_PRESET, preset.ordinal).apply()
         publishSessionState()
@@ -670,7 +763,18 @@ class AudiobookPlaybackService : MediaLibraryService() {
 
     private fun setVoiceBoost(enabled: Boolean) {
         voiceBoostEnabled = enabled
-        runCatching { loudnessEnhancer?.enabled = enabled }
+        if (enabled) {
+            val le = loudnessEnhancer
+            if (le == null) {
+                attachLoudnessEnhancer(player.audioSessionId)
+            } else {
+                runCatching { le.enabled = true }
+            }
+        } else {
+            runCatching { loudnessEnhancer?.release() }
+            loudnessEnhancer = null
+        }
+        updateAudioOffloadPreferences()
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
             .putBoolean(AudiobookSessionCommands.VOICE_BOOST, enabled).apply()
         publishSessionState()
@@ -730,11 +834,17 @@ class AudiobookPlaybackService : MediaLibraryService() {
     }
 
     /** Очередь — для системного «продолжить», позиция книги — в БД для «Продолжить» на доме. */
-    private fun saveAll() {
-        resumptionStore.save(player)
+    private fun saveAll(forceResumption: Boolean = false) {
+        resumptionStore.save(player, force = forceResumption)
         progressTracker.save(player, chapterTimeline, chapterVariant)
         val item = player.currentMediaItem ?: return
-        val ref = item.localConfiguration?.uri?.toString()?.let(TrackUriCodec::decode) ?: return
+        val uri = item.localConfiguration?.uri ?: return
+        if (uri.scheme in setOf("file", "content")) return
+        val ref = TrackUriCodec.decode(uri.toString()) ?: return
+        val v = ref.variant.value
+        if (v.startsWith("local:") || v.startsWith("shared-dir:") || downloadManager.localTrackFile(ref.variant, ref.trackIndex) != null) {
+            return
+        }
         recoveryScope.launch(Dispatchers.IO) {
             manifestResolver.prefetchIfExpiringSoon(ref.variant)
         }
@@ -811,6 +921,10 @@ class AudiobookPlaybackService : MediaLibraryService() {
                 if (chapterVariant == ref.variant) {
                     chapterTimeline = timeline
                     updateCurrentChapter()
+                    handler.removeCallbacks(updateChapter)
+                    if (::player.isInitialized && player.isPlaying) {
+                        nextChapterDelayMs()?.let { handler.postDelayed(updateChapter, it) }
+                    }
                 }
             }
         } else {
@@ -1034,15 +1148,16 @@ class AudiobookPlaybackService : MediaLibraryService() {
             String.format(Locale.US, "%.2f", speed).trimEnd('0').trimEnd('.') + "×"
 
         const val TAG = "AudiobookService"
-        const val STALL_TICK_MS = 2_000L
+        const val STALL_TICK_REMOTE_MS = 3_000L
+        const val STALL_TICK_LOCAL_MS = 10_000L
         const val STALL_REWIND_MS = 3_000L
         /** Запас сверх времени молчания: звук мог умолкнуть раньше, чем выход перестал принимать. */
         const val DEAD_OUTPUT_MARGIN_MS = 2_500L
         const val DEAD_OUTPUT_MAX_REWIND_MS = 30_000L
-        const val POSITION_SAVE_INTERVAL_MS = 5_000L
-        const val EVENT_SAVE_THROTTLE_MS = 2_000L
-        const val CHAPTER_UPDATE_INTERVAL_MS = 1_000L
-        const val PREFETCH_TICK_MS = 10_000L
+        const val POSITION_SAVE_INTERVAL_MS = 30_000L
+        const val EVENT_SAVE_THROTTLE_MS = 5_000L
+        const val CHAPTER_PENDING_RETRY_MS = 2_000L
+        const val PREFETCH_TICK_MS = 30_000L
         const val PREFS = "audiobook_player_options"
         const val KEY_PAUSED_AT = "paused_at"
         /** Выключатель умной перемотки; читает и пишет меню плеера напрямую (тот же процесс). */

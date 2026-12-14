@@ -8,6 +8,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioOffloadSupportProvider
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioTrackBufferSizeProvider
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -70,18 +71,18 @@ object AudiobookPlayerFactory {
             .apply { skipSilenceEnabled = false }
     }
 
-    private const val MIN_BUFFER_MS = 30_000
-    private const val MAX_BUFFER_MS = 90_000
+    private const val MIN_BUFFER_MS = 60_000
+    private const val MAX_BUFFER_MS = 180_000
     private const val BUFFER_FOR_PLAYBACK_MS = 250
     private const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 750
 }
 
 @UnstableApi
 private class SilenceAwareRenderers(
-    context: Context,
+    private val appContext: Context,
     private val silence: LeveledSilenceChain,
     private val feedWatchdog: AudioFeedWatchdog,
-) : DefaultRenderersFactory(context) {
+) : DefaultRenderersFactory(appContext) {
     override fun buildAudioSink(
         context: Context,
         enableFloatOutput: Boolean,
@@ -92,9 +93,13 @@ private class SilenceAwareRenderers(
                 .setEnableFloatOutput(enableFloatOutput)
                 .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
                 .setAudioProcessorChain(silence)
+                .setAudioOffloadSupportProvider(DefaultAudioOffloadSupportProvider(appContext))
                 .setAudioTrackBufferSizeProvider(
                     DefaultAudioTrackBufferSizeProvider.Builder()
+                        .setMinPcmBufferDurationUs(MIN_PCM_BUFFER_US)
+                        .setMaxPcmBufferDurationUs(MAX_PCM_BUFFER_US)
                         .setTargetPcmBufferDurationUs(PCM_BUFFER_US)
+                        .setOffloadBufferDurationUs(OFFLOAD_BUFFER_US)
                         .build(),
                 )
                 .build(),
@@ -102,6 +107,9 @@ private class SilenceAwareRenderers(
         )
 
     private companion object {
-        const val PCM_BUFFER_US = 250_000
+        const val MIN_PCM_BUFFER_US = 500_000
+        const val MAX_PCM_BUFFER_US = 1_500_000
+        const val PCM_BUFFER_US = 1_000_000
+        const val OFFLOAD_BUFFER_US = 50_000_000
     }
 }

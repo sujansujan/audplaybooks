@@ -41,5 +41,21 @@ class BookTimelineTest {
         assertTrue(timeline.hasEstimates)
     }
 
+    @Test fun msUntilNextChapterScalesWithSpeedAndReturnsNullOnLastChapter() {
+        val timeline = BookTimeline(
+            tracks = listOf(track(0, 10_000)),
+            chapters = listOf(
+                Chapter(0, "One", 0, 3_000),
+                Chapter(1, "Two", 3_000, 4_000),
+                Chapter(2, "Three", 7_000, 3_000),
+            ),
+        )
+        assertEquals(2_000L, timeline.msUntilNextChapter(1_000L, 1f))
+        assertEquals(1_000L, timeline.msUntilNextChapter(1_000L, 2f))
+        assertEquals(4_000L, timeline.msUntilNextChapter(3_000L, 1f))
+        assertNull(timeline.msUntilNextChapter(7_000L, 1f))
+        assertNull(timeline.msUntilNextChapter(9_500L, 1.5f))
+    }
+
     private fun track(index: Int, durationMs: Long) = AudioTrack(index, "content://track/$index", durationMs = durationMs)
 }

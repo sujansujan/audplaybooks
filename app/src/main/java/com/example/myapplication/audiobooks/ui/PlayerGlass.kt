@@ -128,7 +128,22 @@ internal fun PhIcon(@DrawableRes icon: Int, size: Dp, tint: Color = Color.White,
  */
 @Composable
 internal fun PlayingBars(playing: Boolean, size: Dp, tint: Color, modifier: Modifier = Modifier) {
-    val live by animateFloatAsState(if (playing) 1f else 0f, tween(300), label = "barsLive")
+    if (!playing) {
+        Canvas(modifier.size(size)) {
+            val unit = this.size.width / 256f
+            BAR_BASE.forEachIndexed { i, base ->
+                val h = base * unit
+                val x = (BAR_X[i] - BAR_W / 2f) * unit
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(x, (this.size.height - h) / 2f),
+                    size = Size(BAR_W * unit, h),
+                    cornerRadius = CornerRadius(BAR_W / 2f * unit),
+                )
+            }
+        }
+        return
+    }
     val transition = rememberInfiniteTransition(label = "bars")
     val phases = BAR_PERIODS_MS.mapIndexed { i, period ->
         transition.animateFloat(
@@ -140,10 +155,10 @@ internal fun PlayingBars(playing: Boolean, size: Dp, tint: Color, modifier: Modi
     }
     Canvas(modifier.size(size)) {
         val unit = this.size.width / 256f
-        BAR_BASE.forEachIndexed { i, base ->
-            // Синус со своим периодом на каждую полосу — ритм не повторяется синхронно.
+        BAR_BASE.forEachIndexed { i, _ ->
+            // Independently phased sine per bar so motion looks organic while playing.
             val wave = 0.5f + 0.5f * sin(phases[i].value * 2f * PI.toFloat() + i * 1.3f)
-            val h = (base + (BAR_MIN + (BAR_MAX - BAR_MIN) * wave - base) * live) * unit
+            val h = (BAR_MIN + (BAR_MAX - BAR_MIN) * wave) * unit
             val x = (BAR_X[i] - BAR_W / 2f) * unit
             drawRoundRect(
                 color = tint,

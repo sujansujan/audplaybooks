@@ -16,8 +16,8 @@ import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
 /**
- * Periodic 15-minute pull sync from NocturneTXT's exported `MagnetOutboxProvider` so new ABB
- * releases are picked up reliably even if broadcasts were delayed or suppressed while backgrounded.
+ * Periodic 2-hour fallback pull sync from NocturneTXT's exported `MagnetOutboxProvider`.
+ * Real-time releases still arrive via instant broadcasts and `MainActivity.onResume()`.
  */
 @UnstableApi
 class NocturnePeriodicSyncWorker(
@@ -44,15 +44,28 @@ class NocturnePeriodicSyncWorker(
         private const val WORK_NAME = "nocturne_periodic_pull"
 
         fun ensureScheduled(context: Context) {
+            val appCtx = context.applicationContext
+            val wm = WorkManager.getInstance(appCtx)
+            if (!NocturneBridgePrefs.isNocturneInstalled(appCtx)) {
+                wm.cancelUniqueWork(WORK_NAME)
+                return
+            }
+            val wifiOnly = NocturneBridgePrefs(appCtx).isWifiOnly()
             val constraints = Constraints.Builder()
-                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
+                .setRequiresBatteryNotLow(true)
                 .build()
-            val request = PeriodicWorkRequestBuilder<NocturnePeriodicSyncWorker>(15, TimeUnit.MINUTES)
+            val request = PeriodicWorkRequestBuilder<NocturnePeriodicSyncWorker>(
+                2,
+                TimeUnit.HOURS,
+                30,
+                TimeUnit.MINUTES,
+            )
                 .setConstraints(constraints)
                 .build()
-            WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
+            wm.enqueueUniquePeriodicWork(
                 WORK_NAME,
-                ExistingPeriodicWorkPolicy.KEEP,
+                ExistingPeriodicWorkPolicy.UPDATE,
                 request,
             )
         }

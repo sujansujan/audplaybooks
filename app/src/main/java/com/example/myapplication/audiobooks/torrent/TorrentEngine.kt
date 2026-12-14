@@ -92,14 +92,27 @@ class TorrentEngine(
     }
     private val pausedHashes = ConcurrentHashMap.newKeySet<String>()
     private val scannedHashes = ConcurrentHashMap.newKeySet<String>()
+    private val activeSessionHashes = ConcurrentHashMap.newKeySet<String>()
     private val windowStates = ConcurrentHashMap<String, TorrentCacheWindow.State>()
     private val windowAudioIndices = ConcurrentHashMap<String, Set<Int>>()
     private val windowLastPiece = ConcurrentHashMap<String, Int>()
     private val pieceWaitLock = ReentrantLock()
     private val pieceFinishedCondition = pieceWaitLock.newCondition()
+    private val sessionLock = Any()
 
-    private val session: SessionManager by lazy {
-        SessionManager(false).apply {
+    @Volatile
+    private var sessionInstance: SessionManager? = null
+    private var activeMetadataFetches = 0
+
+    fun isSessionRunning(): Boolean = activeSessionOrNull() != null
+
+    private fun activeSessionOrNull(): SessionManager? = synchronized(sessionLock) {
+        sessionInstance?.takeIf { it.isRunning() }
+    }
+
+    private fun getOrStartSession(): SessionManager = synchronized(sessionLock) {
+        sessionInstance?.takeIf { it.isRunning() }?.let { return it }
+        return SessionManager(false).apply {
             addListener(object : AlertListener {
                 override fun types(): IntArray = intArrayOf(AlertType.PIECE_FINISHED.swig())
                 override fun alert(alert: Alert<*>) {
@@ -108,23 +121,42 @@ class TorrentEngine(
             })
             val settings = SettingsPack()
                 .uploadRateLimit(UPLOAD_LIMIT_BYTES)
-                .activeDownloads(3)
-                .activeSeeds(2)
-                .connectionsLimit(200)
-            // Запрошенный блок молчащий пир держит 50 с (по умолчанию) — для потокового чтения это
-            // минута тишины в книге; через 10 с блок уходит другому.
+                .activeDownloads(2)
+                .activeSeeds(0)
+                .connectionsLimit(48)
+                .setBoolean(settings_pack.bool_types.enable_upnp.swigValue(), false)
+                .setBoolean(settings_pack.bool_types.enable_natpmp.swigValue(), false)
+                .setBoolean(settings_pack.bool_types.enable_lsd.swigValue(), false)
+            // Release unresponsive peer block requests faster for streaming seeks.
             settings.setInteger(settings_pack.int_types.request_timeout.swigValue(), REQUEST_TIMEOUT_SEC)
             start(SessionParams(settings))
-        }
+        }.also { sessionInstance = it }
+    }
+
+    fun stopIfIdle() {
+        val toStop = synchronized(sessionLock) {
+            if (activeMetadataFetches > 0 || activeSessionHashes.isNotEmpty()) return
+            sessionInstance?.also { sessionInstance = null }
+        } ?: return
+        runCatching { toStop.stop() }
+        pieceWaitLock.withLock { pieceFinishedCondition.signalAll() }
     }
 
     /** Файл торрента — из кэша, по magnet (DHT и трекеры) или готовые байты `.torrent`. */
     suspend fun metadata(link: TorrentLink, fetchFile: suspend (TorrentLink.File) -> ByteArray?): TorrentInfo =
         withContext(Dispatchers.IO) {
             link.hash?.let { cached(it) }?.let { return@withContext it }
-            val bytes = when (link) {
-                is TorrentLink.Magnet -> session.fetchMagnet(link.uri, MAGNET_TIMEOUT_SEC, metaDir)
-                is TorrentLink.File -> fetchFile(link)
+            synchronized(sessionLock) { activeMetadataFetches++ }
+            val bytes = try {
+                when (link) {
+                    is TorrentLink.Magnet -> getOrStartSession().fetchMagnet(link.uri, MAGNET_TIMEOUT_SEC, metaDir)
+                    is TorrentLink.File -> fetchFile(link)
+                }
+            } finally {
+                synchronized(sessionLock) {
+                    activeMetadataFetches = (activeMetadataFetches - 1).coerceAtLeast(0)
+                }
+                stopIfIdle()
             } ?: throw IOException("torrent metadata unavailable")
             val info = TorrentInfo(bytes)
             val hash = info.infoHash().toHex()
@@ -151,15 +183,21 @@ class TorrentEngine(
         val hex = hash.toHex().lowercase()
         trimStorage(activeHash = hex)
         windowAudioIndices[hex] = audio
-        val existing = session.find(hash)?.takeIf { it.isValid }
+        activeSessionHashes.add(hex)
+        val s = getOrStartSession()
+        val existing = s.find(hash)?.takeIf { it.isValid }
         if (existing != null) {
             updateStreamingWindow(existing, currentPiece = windowLastPiece[hex] ?: -1, audioFiles = audio)
             return existing
         }
         val priorities = Array(info.numFiles()) { if (it in audio) Priority.DEFAULT else Priority.IGNORE }
         val dir = resolveSaveDir(hex, bookTitle ?: info.name().orEmpty())
-        session.download(info, dir, null, priorities, null, TorrentFlags.SEQUENTIAL_DOWNLOAD)
-        val handle = session.find(hash) ?: throw IOException("torrent did not start")
+        s.download(info, dir, null, priorities, null, TorrentFlags.SEQUENTIAL_DOWNLOAD)
+        val handle = s.find(hash) ?: run {
+            activeSessionHashes.remove(hex)
+            stopIfIdle()
+            throw IOException("torrent did not start")
+        }
         updateStreamingWindow(handle, currentPiece = -1, audioFiles = audio)
         return handle
     }
@@ -252,9 +290,10 @@ class TorrentEngine(
 
     /** Re-evaluates active torrents when network connectivity changes (e.g. Cellular <-> Wi-Fi). */
     fun refreshActiveWindows() {
+        val s = activeSessionOrNull() ?: return
         for (hex in windowAudioIndices.keys.toList()) {
             val hash = runCatching { Sha1Hash.parseHex(hex) }.getOrNull() ?: continue
-            val handle = session.find(hash)?.takeIf { it.isValid } ?: continue
+            val handle = s.find(hash)?.takeIf { it.isValid } ?: continue
             val piece = windowLastPiece[hex] ?: -1
             updateStreamingWindow(handle, currentPiece = piece)
         }
@@ -287,16 +326,18 @@ class TorrentEngine(
             .sumOf { (_, d) -> d.walkTopDown().filter { it.isFile }.sumOf { it.length() } }
         if (total <= maxBytes) return
         val active = activeHash?.lowercase()
+        val s = activeSessionOrNull()
         for ((dirHex, dir) in entries.sortedBy { it.second.lastModified() }) {
             if (total <= maxBytes) break
             if (dirHex == active || dirHex in pinnedHashes) continue
             runCatching {
                 val hash = Sha1Hash.parseHex(dirHex)
-                session.find(hash)?.takeIf { it.isValid }?.let { session.remove(it) }
+                s?.find(hash)?.takeIf { it.isValid }?.let { s.remove(it) }
             }
             val size = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
             if (dir.deleteRecursively()) {
                 File(metaDir, "$dirHex.torrent").delete()
+                activeSessionHashes.remove(dirHex)
                 savedPaths.remove(dirHex)
                 infos.remove(dirHex)
                 windowStates.remove(dirHex)
@@ -306,6 +347,7 @@ class TorrentEngine(
             }
         }
         savePaths()
+        stopIfIdle()
     }
 
     @Synchronized
@@ -316,10 +358,11 @@ class TorrentEngine(
                 add(d.name.lowercase() to d)
             }
         }
+        val s = activeSessionOrNull()
         for ((hex, dir) in allDirs) {
             runCatching {
                 val hash = Sha1Hash.parseHex(hex)
-                session.find(hash)?.takeIf { it.isValid }?.let { session.remove(it) }
+                s?.find(hash)?.takeIf { it.isValid }?.let { s.remove(it) }
             }
             dir.deleteRecursively()
         }
@@ -329,6 +372,7 @@ class TorrentEngine(
         completedHashes.clear()
         pausedHashes.clear()
         scannedHashes.clear()
+        activeSessionHashes.clear()
         savedPaths.clear()
         savePinned()
         saveCompleted()
@@ -336,6 +380,7 @@ class TorrentEngine(
         windowStates.clear()
         windowAudioIndices.clear()
         windowLastPiece.clear()
+        stopIfIdle()
     }
 
     @Synchronized
@@ -362,9 +407,11 @@ class TorrentEngine(
     fun pauseTorrent(hash: String) {
         val hex = hash.lowercase()
         pausedHashes.add(hex)
+        activeSessionHashes.remove(hex)
         runCatching {
-            session.find(Sha1Hash.parseHex(hex))?.takeIf { it.isValid }?.pause()
+            activeSessionOrNull()?.find(Sha1Hash.parseHex(hex))?.takeIf { it.isValid }?.pause()
         }
+        stopIfIdle()
     }
 
     @Synchronized
@@ -387,10 +434,13 @@ class TorrentEngine(
         completedHashes.remove(hex)
         pausedHashes.remove(hex)
         scannedHashes.remove(hex)
+        activeSessionHashes.remove(hex)
         savePinned()
         saveCompleted()
         runCatching {
-            session.find(Sha1Hash.parseHex(hex))?.takeIf { it.isValid }?.let { session.remove(it) }
+            activeSessionOrNull()?.let { s ->
+                s.find(Sha1Hash.parseHex(hex))?.takeIf { it.isValid }?.let { s.remove(it) }
+            }
         }
         savedPaths.remove(hex)?.let { File(it).deleteRecursively() }
         savePaths()
@@ -400,6 +450,7 @@ class TorrentEngine(
         windowStates.remove(hex)
         windowAudioIndices.remove(hex)
         windowLastPiece.remove(hex)
+        stopIfIdle()
     }
 
     fun savePathOf(hash: String): String? = savedPaths[hash.lowercase()]
@@ -470,7 +521,8 @@ class TorrentEngine(
             }
         }
         val parsed = runCatching { Sha1Hash.parseHex(hex) }.getOrNull() ?: return null
-        val handle = session.find(parsed)?.takeIf { it.isValid }
+        val activeSession = activeSessionOrNull()
+        val handle = activeSession?.find(parsed)?.takeIf { it.isValid }
         if (handle != null) {
             val status = handle.status()
             val totalWanted = status.totalWanted().coerceAtLeast(0L)
@@ -494,6 +546,12 @@ class TorrentEngine(
                 if (saveDir != null && scannedHashes.add(hex)) {
                     storageFolder?.notifyMediaScanner(File(saveDir))
                 }
+                activeSessionHashes.remove(hex)
+                windowStates.remove(hex)
+                windowAudioIndices.remove(hex)
+                windowLastPiece.remove(hex)
+                runCatching { activeSession.remove(handle) }
+                stopIfIdle()
             }
             val progress = if (totalWanted > 0L) (done.toFloat() / totalWanted.toFloat()).coerceIn(0f, 1f) else status.progress()
             return TorrentDownloadSnapshot(
@@ -501,10 +559,10 @@ class TorrentEngine(
                 downloadedBytes = done,
                 totalBytes = totalWanted,
                 progress = progress,
-                downloadRateBytesPerSec = status.downloadRate(),
-                numPeers = status.numPeers(),
+                downloadRateBytesPerSec = if (finished) 0 else status.downloadRate(),
+                numPeers = if (finished) 0 else status.numPeers(),
                 isFinished = finished,
-                isPaused = hex in pausedHashes,
+                isPaused = !finished && (hex in pausedHashes),
                 streamReady = finished || firstPieceReady || done >= STREAM_READY_BYTES,
                 savePath = saveDir,
             )
@@ -592,7 +650,7 @@ class TorrentEngine(
     fun completedAudioFileOnDisk(hash: String, fileIndex: Int): File? {
         val hex = hash.lowercase()
         val parsed = runCatching { Sha1Hash.parseHex(hex) }.getOrNull()
-        val handle = parsed?.let { session.find(it)?.takeIf { h -> h.isValid } }
+        val handle = parsed?.let { activeSessionOrNull()?.find(it)?.takeIf { h -> h.isValid } }
         val info = runCatching { handle?.torrentFile() }.getOrNull() ?: cached(hex) ?: return null
         val files = info.files()
         if (fileIndex !in 0 until info.numFiles()) return null
@@ -621,8 +679,13 @@ class TorrentEngine(
     fun isPinned(hash: String): Boolean = hash.lowercase() in pinnedHashes
 
     /** Раздача скачана целиком — её можно слушать без сети. */
-    fun isComplete(hash: String): Boolean =
-        runCatching { session.find(Sha1Hash.parseHex(hash))?.status()?.isFinished == true }.getOrDefault(false)
+    fun isComplete(hash: String): Boolean {
+        val hex = hash.lowercase()
+        if (hex in completedHashes) return true
+        return runCatching {
+            activeSessionOrNull()?.find(Sha1Hash.parseHex(hex))?.takeIf { it.isValid }?.status()?.isFinished == true
+        }.getOrDefault(false)
+    }
 
     companion object {
         private const val UPLOAD_LIMIT_BYTES = 64 * 1024

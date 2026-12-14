@@ -19,6 +19,8 @@ import org.libtorrent4j.TorrentHandle
 class TorrentDataSource(private val engine: TorrentEngine) : BaseDataSource(true) {
 
     private var uri: Uri? = null
+    private var hashHex: String = ""
+    private var completedOnDisk: Boolean = false
     private var handle: TorrentHandle? = null
     private var file: RandomAccessFile? = null
     private var fileIndex = 0
@@ -31,9 +33,22 @@ class TorrentDataSource(private val engine: TorrentEngine) : BaseDataSource(true
         val u = dataSpec.uri
         uri = u
         val hash = u.host ?: throw IOException("torrent uri without hash")
+        hashHex = hash.lowercase()
+        completedOnDisk = false
         fileIndex = u.lastPathSegment?.toIntOrNull() ?: throw IOException("torrent uri without file")
         transferInitializing(dataSpec)
-        val info = engine.cached(hash) ?: throw IOException("torrent metadata is not cached")
+        engine.completedAudioFileOnDisk(hashHex, fileIndex)?.let { completedFile ->
+            val size = completedFile.length()
+            position = dataSpec.position
+            if (position > size) throw IOException("position beyond file")
+            file = RandomAccessFile(completedFile, "r")
+            completedOnDisk = true
+            handle = null
+            remaining = if (dataSpec.length != C.LENGTH_UNSET.toLong()) dataSpec.length else size - position
+            transferStarted(dataSpec)
+            return remaining
+        }
+        val info = engine.cached(hashHex) ?: throw IOException("torrent metadata is not cached")
         val files = info.files()
         val audio = (0 until info.numFiles()).filter { TorrentFiles.isAudio(files.fileName(it)) }.toSet() + fileIndex
         val h = engine.ensure(info, audio)
@@ -54,6 +69,25 @@ class TorrentDataSource(private val engine: TorrentEngine) : BaseDataSource(true
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         if (length == 0) return 0
         if (remaining == 0L) return C.RESULT_END_OF_INPUT
+        if (!completedOnDisk && (engine.isMarkedCompleted(hashHex) || handle?.isValid != true)) {
+            engine.completedAudioFileOnDisk(hashHex, fileIndex)?.let { diskFile ->
+                runCatching { file?.close() }
+                file = RandomAccessFile(diskFile, "r")
+                completedOnDisk = true
+                handle = null
+            }
+        }
+        if (completedOnDisk) {
+            val raf = file ?: throw IOException("completed file not opened")
+            raf.seek(position)
+            val n = minOf(length.toLong(), remaining).toInt()
+            val read = raf.read(buffer, offset, n)
+            if (read < 0) return C.RESULT_END_OF_INPUT
+            position += read
+            remaining -= read
+            bytesTransferred(read)
+            return read
+        }
         val h = handle ?: throw IOException("not opened")
         val absolute = fileOffset + position
         val piece = (absolute / pieceLength).toInt()
@@ -111,6 +145,8 @@ class TorrentDataSource(private val engine: TorrentEngine) : BaseDataSource(true
 
     override fun close() {
         uri = null
+        hashHex = ""
+        completedOnDisk = false
         runCatching { file?.close() }
         file = null
         if (handle != null) {

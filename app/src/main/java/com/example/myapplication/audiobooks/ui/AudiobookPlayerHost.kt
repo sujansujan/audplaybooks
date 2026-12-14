@@ -168,6 +168,8 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -247,11 +249,13 @@ fun AudiobookPlayerHost(language: AppLanguage = AppLanguage.EN, modifier: Modifi
         val future = MediaController.Builder(context, token)
             .setListener(controllerListener)
             .buildAsync()
+        val playingFlow = MutableStateFlow(false)
         val playerListener = object : Player.Listener {
             override fun onEvents(player: Player, events: Player.Events) {
                 connected?.let { c ->
                     state.book = c.snapshot()
                     state.trackPositionMs.longValue = c.currentPosition.coerceAtLeast(0L)
+                    playingFlow.value = c.isPlaying
                 }
             }
         }
@@ -264,12 +268,13 @@ fun AudiobookPlayerHost(language: AppLanguage = AppLanguage.EN, modifier: Modifi
                 controller.snapshot()?.let { state.book = it }
                 state.trackPositionMs.longValue = controller.currentPosition.coerceAtLeast(0L)
                 syncExtras(controller.sessionExtras)
-                while (isActive) {
-                    if (controller.isPlaying) {
+                playingFlow.value = controller.isPlaying
+                playingFlow.collectLatest { isPlaying ->
+                    state.trackPositionMs.longValue = controller.currentPosition.coerceAtLeast(0L)
+                    if (!isPlaying) return@collectLatest
+                    while (isActive) {
+                        delay(if (expanded || expansion.value > 0.05f) 500L else 1_000L)
                         state.trackPositionMs.longValue = controller.currentPosition.coerceAtLeast(0L)
-                        delay(250L)
-                    } else {
-                        delay(1_000L)
                     }
                 }
             }

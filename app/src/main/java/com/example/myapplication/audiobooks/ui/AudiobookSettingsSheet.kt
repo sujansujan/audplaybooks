@@ -365,7 +365,10 @@ fun AudiobookSettingsSheet(
                     title = "Wi-Fi only for auto-downloads",
                     checked = wifiOnly,
                     enabled = autoDownload,
-                    onCheckedChange = { nocturnePrefs.setWifiOnly(it) },
+                    onCheckedChange = {
+                        nocturnePrefs.setWifiOnly(it)
+                        com.example.myapplication.audiobooks.integration.NocturnePeriodicSyncWorker.ensureScheduled(context)
+                    },
                 )
                 SettingToggleRow(
                     title = "Sync finished books back to NocturneTXT",

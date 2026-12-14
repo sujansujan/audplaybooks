@@ -59,4 +59,13 @@ class AudioFeedWatchdogTest {
         for (t in 15_500..40_000 step 100) watchdog.onFed(t.toLong())
         assertEquals(-1L, check(40_100))
     }
+
+    @Test
+    fun offloadActiveSuppressesDeadOutputWatchdog() {
+        watchdog.onFed(10_000)
+        watchdog.offloadActive = true
+        assertEquals(-1L, check(60_000))
+        watchdog.offloadActive = false
+        assertEquals(50_000L, check(60_000))
+    }
 }

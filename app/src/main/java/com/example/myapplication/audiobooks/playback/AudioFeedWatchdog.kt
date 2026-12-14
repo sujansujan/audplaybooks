@@ -20,6 +20,7 @@ class AudioFeedWatchdog(
 ) {
     // Пишет поток воспроизведения, читает главный: поле одно, порядок записей не важен.
     @Volatile private var lastFedAtMs = IDLE
+    @Volatile var offloadActive = false
     private var lastTriggerAtMs = Long.MIN_VALUE / 2
 
     /** Выход принял очередной кусок звука. */
@@ -38,7 +39,7 @@ class AudioFeedWatchdog(
      */
     fun silentForMs(nowMs: Long, wantsPlay: Boolean, ready: Boolean): Long {
         val fedAt = lastFedAtMs
-        if (!wantsPlay || !ready || fedAt == IDLE) return -1L
+        if (offloadActive || !wantsPlay || !ready || fedAt == IDLE) return -1L
         val silent = nowMs - fedAt
         if (silent < starvedLimitMs || nowMs - lastTriggerAtMs < cooldownMs) return -1L
         lastTriggerAtMs = nowMs
@@ -47,8 +48,8 @@ class AudioFeedWatchdog(
     }
 
     companion object {
-        /** Нормально выход принимает данные десятки раз в секунду; пауза в секунды - он не жив. */
-        const val STARVED_LIMIT_MS = 2_500L
+        /** Normal output consumes audio many times a second; scaled above 1s PCM buffer to avoid false triggers. */
+        const val STARVED_LIMIT_MS = 4_000L
 
         /** Не чаще: пересоздание выхода само занимает время. */
         const val COOLDOWN_MS = 15_000L
@@ -63,15 +64,7 @@ class MonitoredAudioSink(
     sink: AudioSink,
     private val watchdog: AudioFeedWatchdog,
 ) : ForwardingAudioSink(sink) {
-    override fun getCurrentPositionUs(sourceEnded: Boolean): Long {
-        val position = super.getCurrentPositionUs(sourceEnded)
-        if (position != AudioSink.CURRENT_POSITION_NOT_SET) AudioLevelMeter.onPosition(position)
-        return position
-    }
-
     override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
-        // Громкость снимаем до того, как выход заберёт звук: после этого буфер уже пуст.
-        AudioLevelMeter.record(buffer, presentationTimeUs)
         val accepted = super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
         if (accepted) watchdog.onFed(SystemClock.elapsedRealtime())
         return accepted
@@ -89,13 +82,11 @@ class MonitoredAudioSink(
 
     override fun flush() {
         watchdog.onIdle()
-        AudioLevelMeter.clear()
         super.flush()
     }
 
     override fun reset() {
         watchdog.onIdle()
-        AudioLevelMeter.clear()
         super.reset()
     }
 }

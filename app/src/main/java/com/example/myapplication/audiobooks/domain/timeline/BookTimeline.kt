@@ -61,6 +61,14 @@ class BookTimeline(
         return chapters.lastOrNull { it.startMs <= globalMs }
     }
 
+    /** Wall-clock milliseconds until the next chapter begins at [speed], or null on the final chapter. */
+    fun msUntilNextChapter(globalMs: Long, speed: Float): Long? {
+        require(globalMs >= 0)
+        require(speed.isFinite() && speed > 0f)
+        val next = chapters.firstOrNull { it.startMs > globalMs } ?: return null
+        return ceil((next.startMs - globalMs).toDouble() / speed).toLong().coerceAtLeast(1L)
+    }
+
     fun progress(globalMs: Long): Float? {
         val total = totalMs ?: return null
         if (total == 0L) return null

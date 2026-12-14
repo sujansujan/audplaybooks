@@ -13,23 +13,35 @@ import org.json.JSONObject
 class PlaybackResumptionStore(context: Context) {
     private val prefs = context.getSharedPreferences("audiobook_playback_resumption", Context.MODE_PRIVATE)
     private var lastQueueSignature: String? = null
+    private var lastSavedPositionMs = Long.MIN_VALUE
+    private var lastSavedIndex = -1
+    private var lastSavedMediaId: String? = null
 
-    fun save(player: Player) {
+    fun save(player: Player, force: Boolean = false) {
         val item = player.currentMediaItem ?: return
         val uri = item.localConfiguration?.uri ?: return
         if (!supported(uri)) return
+        val index = player.currentMediaItemIndex
+        val pos = player.currentPosition.coerceAtLeast(0L)
+        if (!force &&
+            item.mediaId == lastSavedMediaId &&
+            index == lastSavedIndex &&
+            kotlin.math.abs(pos - lastSavedPositionMs) < MIN_POSITION_DELTA_MS
+        ) {
+            return
+        }
         val count = player.mediaItemCount
         val firstId = if (count > 0) player.getMediaItemAt(0).mediaId else ""
         val lastId = if (count > 0) player.getMediaItemAt(count - 1).mediaId else ""
         val signature = "$count|$firstId|$lastId|${item.mediaId}|${item.mediaMetadata.title}"
         val editor = prefs.edit()
-            .putInt(KEY_INDEX, player.currentMediaItemIndex)
+            .putInt(KEY_INDEX, index)
             .putString(KEY_URI, uri.toString())
             .putString(KEY_ID, item.mediaId)
             .putString(KEY_TITLE, item.mediaMetadata.title?.toString())
             .putString(KEY_ALBUM, item.mediaMetadata.albumTitle?.toString())
             .putString(KEY_ARTIST, item.mediaMetadata.artist?.toString())
-            .putLong(KEY_POSITION, player.currentPosition.coerceAtLeast(0L))
+            .putLong(KEY_POSITION, pos)
         if (signature != lastQueueSignature) {
             val queue = JSONArray()
             for (index in 0 until count) {
@@ -58,6 +70,9 @@ class PlaybackResumptionStore(context: Context) {
             lastQueueSignature = signature
         }
         editor.apply()
+        lastSavedPositionMs = pos
+        lastSavedIndex = index
+        lastSavedMediaId = item.mediaId
     }
 
     fun load(): Snapshot? {
@@ -125,5 +140,6 @@ class PlaybackResumptionStore(context: Context) {
         const val KEY_ALBUM = "album"
         const val KEY_ARTIST = "artist"
         const val KEY_POSITION = "position_ms"
+        const val MIN_POSITION_DELTA_MS = 5_000L
     }
 }

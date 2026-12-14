@@ -51,7 +51,8 @@ internal class SleepTimerController(
         override fun run() {
             val now = SystemClock.elapsedRealtime()
             val timer = countdown ?: return
-            val next = timer.advance(now - lastTickMs, player.isPlaying)
+            val playing = player.isPlaying
+            val next = timer.advance(now - lastTickMs, playing)
             lastTickMs = now
             if (next == 0L) {
                 player.pause()
@@ -61,9 +62,14 @@ internal class SleepTimerController(
             }
             player.volume = timer.volume
             publish()
-            handler.postDelayed(this, TICK_MS)
+            if (playing) {
+                handler.postDelayed(this, nextTickDelayMs(next))
+            }
         }
     }
+
+    private fun nextTickDelayMs(remainingMs: Long): Long =
+        if (remainingMs <= FADE_WINDOW_MS) FADE_TICK_MS else NORMAL_TICK_MS
 
     fun setShakeEnabled(enabled: Boolean) {
         shakeEnabled = enabled
@@ -79,7 +85,9 @@ internal class SleepTimerController(
         publish()
         updateShakeSensor()
         handler.removeCallbacks(tick)
-        handler.postDelayed(tick, TICK_MS)
+        if (player.isPlaying) {
+            handler.postDelayed(tick, NORMAL_TICK_MS)
+        }
     }
 
     fun extend(extraMs: Long = SHAKE_EXTEND_MS) {
@@ -92,7 +100,14 @@ internal class SleepTimerController(
 
     fun onPlaybackChanged() {
         lastTickMs = SystemClock.elapsedRealtime()
-        if (!player.isPlaying) player.volume = 1f
+        updateShakeSensor()
+        handler.removeCallbacks(tick)
+        val timer = countdown ?: return
+        if (!player.isPlaying) {
+            player.volume = 1f
+        } else {
+            handler.postDelayed(tick, nextTickDelayMs(timer.remainingMs))
+        }
     }
 
     fun cancel() {
@@ -105,10 +120,10 @@ internal class SleepTimerController(
 
     private fun updateShakeSensor() {
         val sm = sensorManager ?: return
-        val shouldListen = shakeEnabled && countdown != null
+        val shouldListen = shakeEnabled && countdown != null && player.isPlaying
         if (shouldListen && !sensorRegistered) {
             val accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
-            sm.registerListener(shakeListener, accel, SensorManager.SENSOR_DELAY_UI)
+            sm.registerListener(shakeListener, accel, SensorManager.SENSOR_DELAY_NORMAL, SHAKE_BATCH_LATENCY_US)
             sensorRegistered = true
         } else if (!shouldListen && sensorRegistered) {
             sm.unregisterListener(shakeListener)
@@ -125,7 +140,10 @@ internal class SleepTimerController(
     }
 
     private companion object {
-        const val TICK_MS = 250L
+        const val NORMAL_TICK_MS = 1_000L
+        const val FADE_TICK_MS = 250L
+        const val FADE_WINDOW_MS = 12_000L
+        const val SHAKE_BATCH_LATENCY_US = 400_000
         const val SHAKE_THRESHOLD_G = 2.3
         const val SHAKE_COOLDOWN_MS = 3_000L
         const val SHAKE_EXTEND_MS = 10 * 60_000L

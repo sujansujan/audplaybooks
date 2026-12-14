@@ -51,12 +51,9 @@
     public static int v(...);
 }
 
-# Whisper: C++ зовёт ProgressSink.onProgress(int) по имени (GetMethodID). R8 не видит нативных вызовов, считает
-# метод неиспользуемым и вырезает; mid == null роняет процесс (JNI DETECTED ERROR in CallVoidMethodV) на первой же
-# минуте распознавания. Только в релизе — в debug метод остаётся.
--keepclassmembers class com.example.myapplication.media.subtitles.whisper.WhisperCppEngine$ProgressSink {
-    public void onProgress(int);
-}
+# Preserve libtorrent4j SWIG/JNI callbacks and native bindings (no consumer rules bundled in JAR).
+-keep class org.libtorrent4j.** { *; }
+-dontwarn org.libtorrent4j.**
 
 # ONNX Runtime: libonnxruntime4j_jni.so ищет свои Java-классы и методы по именам (TensorInfo, OnnxTensor и др.).
 # Без правила R8 переименовывает их (TensorInfo -> b.k), и первый же OrtSession.run в релизе падает:

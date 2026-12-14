@@ -52,9 +52,10 @@ android {
 
     buildTypes {
         release {
+            signingConfig = signingConfigs.getByName("debug")
             ndk {
+                abiFilters.clear()
                 abiFilters += "arm64-v8a"
-                abiFilters += "armeabi-v7a"
             }
             isMinifyEnabled = true
             isShrinkResources = true

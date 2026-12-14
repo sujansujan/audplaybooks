@@ -747,6 +747,8 @@ class AudiobookDownloadManager(
                         var writtenForTrack = startAt
                         val buf = ByteArray(HTTP_BUFFER_BYTES)
                         var lastEmitMs = 0L
+                        var bytesSinceFlush = 0L
+                        var lastFlushMs = System.currentTimeMillis()
                         var windowBytes = 0L
                         var windowStartMs = System.currentTimeMillis()
                         var speedBps = 0L
@@ -774,12 +776,17 @@ class AudiobookDownloadManager(
                                         break
                                     }
                                     fos.write(buf, 0, n)
-                                    fos.flush()
                                     writtenForTrack += n
+                                    bytesSinceFlush += n
+                                    val now = System.currentTimeMillis()
+                                    if (bytesSinceFlush >= HTTP_FLUSH_BYTES || now - lastFlushMs >= 400L) {
+                                        fos.flush()
+                                        bytesSinceFlush = 0L
+                                        lastFlushMs = now
+                                    }
                                     trackHandle.onBytesWritten(writtenForTrack, knownTrackTotal)
                                     windowBytes += n
 
-                                    val now = System.currentTimeMillis()
                                     if (now - lastEmitMs >= 400L) {
                                         val dt = (now - windowStartMs).coerceAtLeast(1L)
                                         speedBps = (windowBytes * 1000L) / dt
@@ -820,6 +827,7 @@ class AudiobookDownloadManager(
                                         )
                                     }
                                 }
+                                fos.flush()
                             }
                         }
                     }
@@ -975,6 +983,7 @@ class AudiobookDownloadManager(
         const val POLL_MS = 2_000L
         const val CELLULAR_FALLBACK_POLL_MS = 15_000L
         const val HTTP_BUFFER_BYTES = 64 * 1024
+        const val HTTP_FLUSH_BYTES = 262_144L
         const val STREAM_READY_BYTES = 256L * 1024
         const val CELLULAR_WINDOW_BYTES = 100L * 1024 * 1024
         const val CELLULAR_REFILL_BYTES = 25L * 1024 * 1024

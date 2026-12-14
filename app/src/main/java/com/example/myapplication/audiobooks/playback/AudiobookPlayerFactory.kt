@@ -83,6 +83,10 @@ private class SilenceAwareRenderers(
     private val silence: LeveledSilenceChain,
     private val feedWatchdog: AudioFeedWatchdog,
 ) : DefaultRenderersFactory(appContext) {
+    init {
+        setEnableAudioTrackPlaybackParams(true)
+    }
+
     override fun buildAudioSink(
         context: Context,
         enableFloatOutput: Boolean,

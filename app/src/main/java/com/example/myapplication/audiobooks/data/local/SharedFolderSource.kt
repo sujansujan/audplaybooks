@@ -148,14 +148,16 @@ class SharedFolderSource(
         val candidateDirs = root.listFiles()?.filter { it.isDirectory }?.sortedWith(compareBy(NaturalAudioOrder) { it.name }).orEmpty()
 
         var imported = 0
+        val pendingIndexUpdates = mutableMapOf<String, String>()
         for (dir in candidateDirs) {
             val canon = runCatching { dir.canonicalPath }.getOrNull() ?: dir.absolutePath
             if (canon in managedCanonical) continue
-            val files = collectAudioFiles(dir)
-            if (files.isEmpty()) continue
             val key = sha1(canon)
             val variantId = VariantId("$SOURCE_ID:$key")
-            indexStore.update { it + (key to canon) }
+            if (indexStore[key] == canon && repository.localBook(variantId) != null) continue
+            val files = collectAudioFiles(dir)
+            if (files.isEmpty()) continue
+            pendingIndexUpdates[key] = canon
             if (repository.localBook(variantId) != null) continue
 
             val meta = readBookMetadata(dir, files)
@@ -175,6 +177,9 @@ class SharedFolderSource(
             val opened = repository.saveOpened(this@SharedFolderSource, details)
             repository.setInLibrary(opened.workId, true)
             imported++
+        }
+        if (pendingIndexUpdates.isNotEmpty()) {
+            indexStore.update { it + pendingIndexUpdates }
         }
         ScanResult(imported = imported, removed = removed)
     }
@@ -231,7 +236,8 @@ class SharedFolderSource(
             )
             val currentStart = startMs
             if (currentStart != null) {
-                val embedded = EmbeddedChapterReader.readChapters(appContext, file, durMs)
+                val probeEmbedded = files.size == 1 || file.extension.lowercase() in EmbeddedChapterReader.MP4_FORMATS
+                val embedded = if (probeEmbedded) EmbeddedChapterReader.readChapters(appContext, file, durMs) else emptyList()
                 if (embedded.isEmpty()) {
                     val label = trackTitle ?: file.nameWithoutExtension
                     chapters += Chapter(chapters.size, label, currentStart, durMs)

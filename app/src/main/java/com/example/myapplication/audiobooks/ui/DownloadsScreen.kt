@@ -175,17 +175,18 @@ fun DownloadsScreen(
     }
 
     val allItems = remember(downloadsMap) {
-        downloadsMap.values.sortedWith(
-            compareBy<BookDownloadState> {
-                when (it.status) {
-                    DownloadStatus.DOWNLOADING, DownloadStatus.CONNECTING -> 0
-                    DownloadStatus.PAUSED -> 1
-                    DownloadStatus.FAILED -> 2
-                    DownloadStatus.COMPLETED -> 3
-                    DownloadStatus.IDLE -> 4
-                }
-            }.thenBy { it.title },
-        )
+        AudiobookDownloadManager.deduplicateStates(downloadsMap.values) { id -> downloadManager.hashOf(id) }
+            .sortedWith(
+                compareBy<BookDownloadState> {
+                    when (it.status) {
+                        DownloadStatus.DOWNLOADING, DownloadStatus.CONNECTING -> 0
+                        DownloadStatus.PAUSED -> 1
+                        DownloadStatus.FAILED -> 2
+                        DownloadStatus.COMPLETED -> 3
+                        DownloadStatus.IDLE -> 4
+                    }
+                }.thenBy { it.title },
+            )
     }
     val activeItems = remember(allItems) {
         allItems.filter { it.status != DownloadStatus.COMPLETED && it.status != DownloadStatus.IDLE }

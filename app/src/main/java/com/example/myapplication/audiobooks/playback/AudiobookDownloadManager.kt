@@ -141,7 +141,13 @@ class AudiobookDownloadManager(
     private suspend fun restoreSavedDownloads() {
         httpStore.ensureLoaded()
         torrentRecordStore.ensureLoaded()
-        httpStore.value.forEach { (vid, entry) ->
+
+        val seenPaths = HashSet<String>()
+        val dedupedHttp = linkedMapOf<String, DownloadedHttpBook>()
+        for ((vid, entry) in httpStore.value) {
+            val pathKey = canonicalPathKey(entry.folderPath)
+            if (pathKey != null && !seenPaths.add(pathKey)) continue
+            dedupedHttp[vid] = entry
             val existingTracks = entry.tracks.filterValues { path -> File(path).let { it.isFile && it.length() > 0L } }
             if (existingTracks.isNotEmpty()) {
                 val diskBytes = existingTracks.values.sumOf { File(it).length() }
@@ -164,21 +170,66 @@ class AudiobookDownloadManager(
                 )
             }
         }
-        torrentRecordStore.value.forEach { (vid, rec) ->
-            torrentHashes[vid] = rec.hash
-            val snap = torrents.snapshot(rec.hash) ?: return@forEach
-            publishTorrentSnapshot(
-                key = vid,
-                snap = snap,
-                title = rec.title,
-                author = rec.author,
-                coverUrl = rec.coverUrl,
-                source = rec.source,
-                bookKey = rec.key,
-            )
-            if (!snap.isFinished && !snap.isPaused && jobs[vid]?.isActive != true) {
-                watchTorrent(vid, rec.hash, rec.title, rec.author, rec.coverUrl, rec.source, rec.key)
+        if (dedupedHttp.size != httpStore.value.size) {
+            httpStore.update { dedupedHttp }
+        }
+
+        // Collapse duplicate torrent records sharing the same hash or save directory.
+        val dedupedTorrents = linkedMapOf<String, DownloadedTorrentRecord>()
+        val byIdentity = LinkedHashMap<String, MutableList<Pair<String, DownloadedTorrentRecord>>>()
+        for ((vid, rec) in torrentRecordStore.value) {
+            val hex = rec.hash.lowercase()
+            torrentHashes[vid] = hex
+            val pathKey = canonicalPathKey(torrents.savePathOf(hex) ?: torrents.localDirOf(hex)?.absolutePath)
+            val idKey = pathKey ?: "hash:$hex"
+            byIdentity.getOrPut(idKey) { mutableListOf() }.add(vid to rec)
+        }
+        val toWatch = ArrayList<Pair<String, DownloadedTorrentRecord>>()
+        for ((_, group) in byIdentity) {
+            var chosen = group.first()
+            var chosenInLib = repository.localBook(VariantId(chosen.first)) != null
+            for (cand in group.drop(1)) {
+                val candInLib = repository.localBook(VariantId(cand.first)) != null
+                val candBetter = when {
+                    candInLib != chosenInLib -> candInLib
+                    !cand.second.coverUrl.isNullOrBlank() && chosen.second.coverUrl.isNullOrBlank() -> true
+                    cand.first.startsWith("magnet:") && !chosen.first.startsWith("magnet:") &&
+                        chosen.second.coverUrl.isNullOrBlank() == cand.second.coverUrl.isNullOrBlank() -> true
+                    else -> false
+                }
+                if (candBetter) {
+                    chosen = cand
+                    chosenInLib = candInLib
+                }
             }
+            val mergedRec = group.fold(chosen.second) { acc, (_, r) ->
+                acc.copy(
+                    title = acc.title.ifBlank { r.title },
+                    author = acc.author.ifBlank { r.author },
+                    coverUrl = acc.coverUrl?.takeIf { it.isNotBlank() } ?: r.coverUrl,
+                )
+            }
+            dedupedTorrents[chosen.first] = mergedRec
+            val hex = mergedRec.hash.lowercase()
+            val snap = torrents.snapshot(hex) ?: continue
+            publishTorrentSnapshot(
+                key = chosen.first,
+                snap = snap,
+                title = mergedRec.title,
+                author = mergedRec.author,
+                coverUrl = mergedRec.coverUrl,
+                source = mergedRec.source,
+                bookKey = mergedRec.key,
+            )
+            if (!snap.isFinished && !snap.isPaused && jobs[chosen.first]?.isActive != true) {
+                toWatch += chosen.first to mergedRec
+            }
+        }
+        if (dedupedTorrents.size != torrentRecordStore.value.size) {
+            torrentRecordStore.update { dedupedTorrents }
+        }
+        toWatch.forEach { (vid, rec) ->
+            watchTorrent(vid, rec.hash, rec.title, rec.author, rec.coverUrl, rec.source, rec.key)
         }
         pruneDeletedFromDisk()
     }
@@ -284,19 +335,44 @@ class AudiobookDownloadManager(
         windowWake[key]?.trySend(Unit)
     }
 
+    fun hashOf(variantId: String): String? = extractHash(variantId) { torrentHashes[it] }
+
+    fun stateFor(map: Map<String, BookDownloadState>, variantId: String): BookDownloadState? {
+        map[variantId]?.let { return it }
+        val hash = hashOf(variantId) ?: return null
+        return map.entries.firstOrNull { (k, _) -> hashOf(k) == hash }?.value
+    }
+
+    private fun findCanonicalVariantFor(variantKey: String, hash: String?, localPath: String?): String? {
+        val targetHash = hash?.lowercase()?.takeIf { it.isNotEmpty() } ?: hashOf(variantKey)
+        val targetPath = canonicalPathKey(localPath)
+        val map = _downloads.value
+        if (map.containsKey(variantKey)) return variantKey
+        if (targetHash != null) {
+            map.keys.firstOrNull { hashOf(it) == targetHash }?.let { return it }
+            torrentRecordStore.value.entries.firstOrNull { it.value.hash.equals(targetHash, ignoreCase = true) }
+                ?.let { return it.key }
+        }
+        if (targetPath != null) {
+            map.entries.firstOrNull { canonicalPathKey(it.value.localPath) == targetPath }?.let { return it.key }
+        }
+        return null
+    }
+
     fun refreshState(variantId: VariantId) {
         val key = variantId.value
-        val existing = _downloads.value[key]
+        val existing = stateFor(_downloads.value, key)
         val knownHash = torrentHashes[key]
         if (knownHash != null) {
+            val targetKey = findCanonicalVariantFor(key, knownHash, existing?.localPath) ?: key
             torrents.snapshot(knownHash)?.let { snap ->
                 publishTorrentSnapshot(
-                    key, snap,
+                    targetKey, snap,
                     title = existing?.title.orEmpty(),
                     author = existing?.author.orEmpty(),
                     coverUrl = existing?.coverUrl,
-                    source = existing?.source ?: key.substringBefore(':'),
-                    bookKey = existing?.key ?: key.substringAfter(':'),
+                    source = existing?.source ?: targetKey.substringBefore(':'),
+                    bookKey = existing?.key ?: targetKey.substringAfter(':'),
                 )
             }
             return
@@ -314,13 +390,15 @@ class AudiobookDownloadManager(
             if (hash != null) {
                 val snap = torrents.snapshot(hash)
                 if (snap != null) {
+                    val targetKey = findCanonicalVariantFor(key, hash, snap.savePath) ?: key
+                    val existingTarget = stateFor(_downloads.value, targetKey)
                     val bookMeta = repository.localBook(variantId)
-                    val title = bookMeta?.title ?: existing?.title.orEmpty()
-                    val author = bookMeta?.authors?.joinToString(", ") ?: existing?.author.orEmpty()
-                    val cover = bookMeta?.coverUrl ?: existing?.coverUrl
-                    publishTorrentSnapshot(key, snap, title, author, cover, source, itemKey)
-                    if (!snap.isFinished && !snap.isPaused && jobs[key]?.isActive != true) {
-                        watchTorrent(key, hash, title, author, cover, source, itemKey)
+                    val title = bookMeta?.title ?: existingTarget?.title.orEmpty()
+                    val author = bookMeta?.authors?.joinToString(", ") ?: existingTarget?.author.orEmpty()
+                    val cover = bookMeta?.coverUrl ?: existingTarget?.coverUrl
+                    publishTorrentSnapshot(targetKey, snap, title, author, cover, targetKey.substringBefore(':'), targetKey.substringAfter(':'))
+                    if (!snap.isFinished && !snap.isPaused && jobs[targetKey]?.isActive != true) {
+                        watchTorrent(targetKey, hash, title, author, cover, targetKey.substringBefore(':'), targetKey.substringAfter(':'))
                     }
                 }
             }
@@ -347,7 +425,7 @@ class AudiobookDownloadManager(
         }
         windowWake.computeIfAbsent(key) { Channel(Channel.CONFLATED) }.trySend(Unit)
 
-        if (_downloads.value[key]?.status == DownloadStatus.COMPLETED) {
+        if (stateFor(_downloads.value, key)?.status == DownloadStatus.COMPLETED) {
             return
         }
 
@@ -402,8 +480,32 @@ class AudiobookDownloadManager(
                 if (firstUrl.startsWith("vetro-torrent://")) {
                     val hash = firstUrl.removePrefix("vetro-torrent://").substringBefore('/').lowercase()
                     torrentHashes[key] = hash
+                    torrentRecordStore.ensureLoaded()
+                    val existingCanonical = findCanonicalVariantFor(key, hash, torrents.savePathOf(hash))
+                        ?.takeIf { it != key }
+                    var activeKey = key
+                    var mergedTitle = title
+                    var mergedAuthor = author
+                    var mergedCover = coverUrl
+                    if (existingCanonical != null) {
+                        val oldRec = torrentRecordStore[existingCanonical]
+                        val oldState = _downloads.value[existingCanonical]
+                        mergedTitle = mergedTitle.ifBlank { oldRec?.title ?: oldState?.title.orEmpty() }
+                        mergedAuthor = mergedAuthor.ifBlank { oldRec?.author ?: oldState?.author.orEmpty() }
+                        mergedCover = mergedCover ?: oldRec?.coverUrl ?: oldState?.coverUrl
+                        if (key.startsWith("magnet:") && !existingCanonical.startsWith("magnet:")) {
+                            jobs.remove(existingCanonical)?.cancel()
+                            torrentRecordStore.update { it - existingCanonical }
+                            _downloads.update { it - existingCanonical }
+                            activeKey = key
+                        } else {
+                            jobs[key]?.cancel()
+                            _downloads.update { it - key }
+                            activeKey = existingCanonical
+                        }
+                    }
                     torrentRecordStore.update {
-                        it + (key to DownloadedTorrentRecord(hash, title, author, coverUrl, sourceId, itemKey))
+                        it + (activeKey to DownloadedTorrentRecord(hash, mergedTitle, mergedAuthor, mergedCover, activeKey.substringBefore(':'), activeKey.substringAfter(':')))
                     }
                     val info = torrents.cached(hash)
                         ?: throw IllegalStateException("Torrent metadata not cached")
@@ -414,10 +516,10 @@ class AudiobookDownloadManager(
                     torrents.startSequentialDownload(
                         info = info,
                         audio = audioIndices,
-                        bookTitle = title,
-                        pinFullBook = pinFullBook || (key in pinnedVariants),
+                        bookTitle = mergedTitle,
+                        pinFullBook = pinFullBook || (activeKey in pinnedVariants) || (key in pinnedVariants),
                     )
-                    watchTorrentLoop(key, hash, title, author, coverUrl, sourceId, itemKey)
+                    watchTorrentLoop(activeKey, hash, mergedTitle, mergedAuthor, mergedCover, activeKey.substringBefore(':'), activeKey.substringAfter(':'))
                 } else if (firstUrl.startsWith("http://") || firstUrl.startsWith("https://")) {
                     downloadHttpSequentially(variantId, manifest, title, author, coverUrl, sourceId, itemKey)
                 } else {
@@ -500,20 +602,37 @@ class AudiobookDownloadManager(
 
     suspend fun deleteDownloadBlocking(variantId: VariantId) = withContext(Dispatchers.IO) {
         val key = variantId.value
-        jobs.remove(key)?.cancel()
-        pinnedVariants.remove(key)
-        playbackCursor.remove(key)
-        windowWake.remove(key)
-        cancelActiveHandlesForVariant(key)
-        torrentHashes.remove(key)?.let { torrents.deleteTorrent(it) }
         httpStore.ensureLoaded()
         torrentRecordStore.ensureLoaded()
-        httpStore[key]?.folderPath?.let { path ->
-            runCatching { File(path).deleteRecursively() }
+        val targetHash = hashOf(key) ?: torrentRecordStore[key]?.hash?.lowercase()
+        val targetPath = canonicalPathKey(
+            _downloads.value[key]?.localPath
+                ?: httpStore[key]?.folderPath
+                ?: targetHash?.let { torrents.savePathOf(it) },
+        )
+        val siblingKeys = (_downloads.value.keys + torrentRecordStore.value.keys + httpStore.value.keys + torrentHashes.keys)
+            .filterTo(LinkedHashSet()) { k ->
+                k == key ||
+                    (targetHash != null && (hashOf(k) == targetHash || torrentRecordStore[k]?.hash?.equals(targetHash, ignoreCase = true) == true)) ||
+                    (targetPath != null && canonicalPathKey(_downloads.value[k]?.localPath ?: httpStore[k]?.folderPath) == targetPath)
+            }
+        for (alias in siblingKeys) {
+            jobs.remove(alias)?.cancel()
+            pinnedVariants.remove(alias)
+            playbackCursor.remove(alias)
+            windowWake.remove(alias)
+            cancelActiveHandlesForVariant(alias)
+            torrentHashes.remove(alias)
         }
-        httpStore.update { it - key }
-        torrentRecordStore.update { it - key }
-        _downloads.update { it - key }
+        targetHash?.let { torrents.deleteTorrent(it) }
+        siblingKeys.forEach { alias ->
+            httpStore[alias]?.folderPath?.let { path ->
+                runCatching { File(path).deleteRecursively() }
+            }
+        }
+        httpStore.update { it - siblingKeys }
+        torrentRecordStore.update { it - siblingKeys }
+        _downloads.update { it - siblingKeys }
         storageFolder.refreshState()
     }
 
@@ -977,17 +1096,101 @@ class AudiobookDownloadManager(
         _downloads.update { it + (state.variantId to state) }
     }
 
-    private companion object {
-        val HASH_REGEX = Regex("""^[0-9a-fA-F]{40}$""")
-        val AUDIO_EXTENSIONS = setOf("mp3", "m4b", "m4a", "aac", "ogg", "opus", "flac", "wav")
-        const val POLL_MS = 2_000L
-        const val CELLULAR_FALLBACK_POLL_MS = 15_000L
-        const val HTTP_BUFFER_BYTES = 64 * 1024
-        const val HTTP_FLUSH_BYTES = 262_144L
-        const val STREAM_READY_BYTES = 256L * 1024
-        const val CELLULAR_WINDOW_BYTES = 100L * 1024 * 1024
-        const val CELLULAR_REFILL_BYTES = 25L * 1024 * 1024
+    companion object {
+        private val HASH_REGEX = Regex("""^[0-9a-fA-F]{40}$""")
+        private val AUDIO_EXTENSIONS = setOf("mp3", "m4b", "m4a", "aac", "ogg", "opus", "flac", "wav")
+        private const val POLL_MS = 2_000L
+        private const val CELLULAR_FALLBACK_POLL_MS = 15_000L
+        private const val HTTP_BUFFER_BYTES = 64 * 1024
+        private const val HTTP_FLUSH_BYTES = 262_144L
+        private const val STREAM_READY_BYTES = 256L * 1024
+        private const val CELLULAR_WINDOW_BYTES = 100L * 1024 * 1024
+        private const val CELLULAR_REFILL_BYTES = 25L * 1024 * 1024
 
-        fun trackHandleKey(variantKey: String, trackIndex: Int): String = "$variantKey#$trackIndex"
+        private fun trackHandleKey(variantKey: String, trackIndex: Int): String = "$variantKey#$trackIndex"
+
+        private fun statusRank(status: DownloadStatus): Int = when (status) {
+            DownloadStatus.DOWNLOADING, DownloadStatus.CONNECTING -> 4
+            DownloadStatus.COMPLETED -> 3
+            DownloadStatus.PAUSED -> 2
+            DownloadStatus.FAILED -> 1
+            DownloadStatus.IDLE -> 0
+        }
+
+        private fun isBetterState(candidate: BookDownloadState, incumbent: BookDownloadState): Boolean {
+            val sr = statusRank(candidate.status).compareTo(statusRank(incumbent.status))
+            if (sr != 0) return sr > 0
+            val cMeta = (if (!candidate.coverUrl.isNullOrBlank()) 2 else 0) +
+                (if (candidate.author.isNotBlank()) 1 else 0) +
+                (if (candidate.title.isNotBlank()) 1 else 0)
+            val iMeta = (if (!incumbent.coverUrl.isNullOrBlank()) 2 else 0) +
+                (if (incumbent.author.isNotBlank()) 1 else 0) +
+                (if (incumbent.title.isNotBlank()) 1 else 0)
+            if (cMeta != iMeta) return cMeta > iMeta
+            if (candidate.downloadedBytes != incumbent.downloadedBytes) {
+                return candidate.downloadedBytes > incumbent.downloadedBytes
+            }
+            val cMagnet = candidate.variantId.startsWith("magnet:")
+            val iMagnet = incumbent.variantId.startsWith("magnet:")
+            if (cMagnet != iMagnet) return cMagnet
+            return false
+        }
+
+        private fun mergeStates(primary: BookDownloadState, other: BookDownloadState): BookDownloadState =
+            primary.copy(
+                title = primary.title.ifBlank { other.title },
+                author = primary.author.ifBlank { other.author },
+                coverUrl = primary.coverUrl?.takeIf { it.isNotBlank() } ?: other.coverUrl,
+                localPath = primary.localPath ?: other.localPath,
+                downloadedBytes = maxOf(primary.downloadedBytes, other.downloadedBytes),
+                totalBytes = maxOf(primary.totalBytes, other.totalBytes),
+                isPinnedFullBook = primary.isPinnedFullBook || other.isPinnedFullBook,
+            )
+
+        internal fun canonicalPathKey(path: String?): String? {
+            val trimmed = path?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            val canon = runCatching { File(trimmed).canonicalPath }.getOrDefault(trimmed)
+            return canon.trimEnd('/')
+        }
+
+        internal fun extractHash(variantId: String, hashLookup: (String) -> String? = { null }): String? {
+            hashLookup(variantId)?.lowercase()?.takeIf { HASH_REGEX.matches(it) }?.let { return it }
+            if (variantId.startsWith("magnet:")) {
+                val h = variantId.removePrefix("magnet:").lowercase()
+                if (HASH_REGEX.matches(h)) return h
+            }
+            return null
+        }
+
+        internal fun deduplicateStates(
+            items: Collection<BookDownloadState>,
+            hashLookup: (String) -> String? = { null },
+        ): List<BookDownloadState> {
+            val result = ArrayList<BookDownloadState>(items.size)
+            val hashToIndex = HashMap<String, Int>()
+            val pathToIndex = HashMap<String, Int>()
+            for (item in items) {
+                val h = extractHash(item.variantId, hashLookup)
+                val p = canonicalPathKey(item.localPath)
+                val existingIdx = h?.let { hashToIndex[it] } ?: p?.let { pathToIndex[it] }
+                if (existingIdx == null) {
+                    val idx = result.size
+                    result += item
+                    if (h != null) hashToIndex[h] = idx
+                    if (p != null) pathToIndex[p] = idx
+                } else {
+                    val current = result[existingIdx]
+                    val merged = if (isBetterState(item, current)) {
+                        mergeStates(item, current)
+                    } else {
+                        mergeStates(current, item)
+                    }
+                    result[existingIdx] = merged
+                    if (h != null) hashToIndex[h] = existingIdx
+                    if (p != null) pathToIndex[p] = existingIdx
+                }
+            }
+            return result
+        }
     }
 }

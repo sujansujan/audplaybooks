@@ -232,7 +232,7 @@ fun BooksHomeScreen(
                 val vid = b.variantId?.value
                 b.local ||
                     vid?.startsWith("shared-dir:") == true ||
-                    vid?.let { downloadsMap[it]?.status == DownloadStatus.COMPLETED } == true
+                    vid?.let { downloadManager.stateFor(downloadsMap, it)?.status == DownloadStatus.COMPLETED } == true
             }
             LibraryFilter.IN_PROGRESS -> books.filter { b ->
                 b.variantId?.value?.let { continueByVariant.containsKey(it) } == true
@@ -486,7 +486,7 @@ fun BooksHomeScreen(
                     }
                     items(seriesBooks, key = { "${seriesName}_${it.workId.value}" }) { book ->
                         val vid = book.variantId?.value
-                        val dl = vid?.let { downloadsMap[it] }
+                        val dl = vid?.let { downloadManager.stateFor(downloadsMap, it) }
                         val prog = vid?.let { continueByVariant[it] }
                         LibraryBookCard(
                             book = book,
@@ -504,7 +504,7 @@ fun BooksHomeScreen(
             } else {
                 items(filteredBooks, key = { it.workId.value }) { book ->
                     val vid = book.variantId?.value
-                    val dl = vid?.let { downloadsMap[it] }
+                    val dl = vid?.let { downloadManager.stateFor(downloadsMap, it) }
                     val prog = vid?.let { continueByVariant[it] }
                     LibraryBookCard(
                         book = book,

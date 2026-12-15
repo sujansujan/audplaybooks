@@ -96,7 +96,7 @@ class BookDetailsViewModel(
     val downloadState: StateFlow<BookDownloadState> = _state
         .map { it.opened?.variantId?.value ?: "${it.source}:${it.key}" }
         .flatMapLatest { vid ->
-            downloadManager?.downloads?.map { map -> map[vid] ?: BookDownloadState(vid) }
+            downloadManager?.downloads?.map { map -> downloadManager.stateFor(map, vid) ?: BookDownloadState(vid) }
                 ?: flowOf(BookDownloadState(vid))
         }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), BookDownloadState("$sourceId:$key"))

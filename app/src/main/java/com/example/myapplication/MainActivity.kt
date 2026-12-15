@@ -157,9 +157,10 @@ class MainActivity : FragmentActivity() {
                 val downloadManager: AudiobookDownloadManager = koinInject()
                 val downloadsMap by downloadManager.downloads.collectAsStateWithLifecycle()
                 val activeDownloads = remember(downloadsMap) {
-                    downloadsMap.values.count {
-                        it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.CONNECTING
-                    }
+                    AudiobookDownloadManager.deduplicateStates(downloadsMap.values) { id -> downloadManager.hashOf(id) }
+                        .count {
+                            it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.CONNECTING
+                        }
                 }
 
                 val bookStack = remember { mutableStateListOf<BookRoute>() }
